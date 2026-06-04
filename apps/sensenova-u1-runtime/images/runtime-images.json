@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "id": "nas-ai-rocm-base",
+      "tag": "rocm-6.3",
+      "image": "nas-ai-rocm-base:rocm-6.3",
+      "tar": "nas-ai-rocm-base_rocm-6.3.tar",
+      "dockerfile": "ai-runtimes/images/rocm-base/Dockerfile",
+      "build_args": {
+        "ROCM_RUNTIME_IMAGE": "rocm/dev-ubuntu-22.04:6.3"
+      }
+    },
+    {
+      "id": "nas-ai-torch-rocm",
+      "tag": "torch-rocm6.3",
+      "image": "nas-ai-torch-rocm:torch-rocm6.3",
+      "tar": "nas-ai-torch-rocm_torch-rocm6.3.tar",
+      "dockerfile": "ai-runtimes/images/torch-rocm/Dockerfile",
+      "build_args": {
+        "NAS_AI_ROCM_BASE_IMAGE": "nas-ai-rocm-base:rocm-6.3",
+        "TORCH_ROCM_INDEX_URL": "https://download.pytorch.org/whl/rocm6.3"
+      }
+    },
+    {
+      "id": "nas-ai-sensenova-u1-runtime",
+      "tag": "202606",
+      "image": "nas-ai-sensenova-u1-runtime:202606",
+      "tar": "nas-ai-sensenova-u1-runtime_202606.tar",
+      "dockerfile": "Dockerfile.rocm",
+      "build_args": {
+        "NAS_AI_TORCH_ROCM_IMAGE": "nas-ai-torch-rocm:torch-rocm6.3"
+      }
+    }
+  ]
+}

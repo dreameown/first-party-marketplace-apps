@@ -7,6 +7,7 @@ source "${ROOT}/scripts/hermes-runtime-common.sh"
 
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 INSTALL_ROOT="${HERMES_INSTALL_ROOT:-${ROOT}}"
+START_RUNTIME=1
 
 if [[ "${1:-}" == "uninstall" ]]; then
   systemctl disable --now "${HERMES_SERVICE_NAME}.service" 2>/dev/null || true
@@ -16,6 +17,18 @@ if [[ "${1:-}" == "uninstall" ]]; then
   exit 0
 fi
 
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-start)
+      START_RUNTIME=0
+      shift
+      ;;
+    *)
+      hermes_die "unknown arg: $1"
+      ;;
+  esac
+done
+
 tmp="$(mktemp)"
 trap 'rm -f "${tmp}"' EXIT
 sed -e "s|/opt/nas-stack/apps/hermes-agent-runtime|${INSTALL_ROOT}|g" \
@@ -23,6 +36,10 @@ sed -e "s|/opt/nas-stack/apps/hermes-agent-runtime|${INSTALL_ROOT}|g" \
 install -m 0644 "${tmp}" "${SYSTEMD_DIR}/${HERMES_SERVICE_NAME}.service"
 systemctl daemon-reload
 systemctl enable "${HERMES_SERVICE_NAME}.service"
+if [[ "${START_RUNTIME}" -eq 0 ]]; then
+  hermes_log "systemd service installed without runtime start"
+  exit 0
+fi
 systemctl restart "${HERMES_SERVICE_NAME}.service"
 systemctl status "${HERMES_SERVICE_NAME}.service" --no-pager || true
 hermes_log "systemd service installed"

@@ -2,6 +2,9 @@
 
 本文档面向 Marketplace 应用开发者，说明应用如何声明、实现、暴露和测试 NexusGen 能力接口。这里的能力是安装应用后进入系统能力注册表的可调用功能，例如生图、转码、OCR、下载引擎、外部 MCP 代理或受控 Agent 运行时。
 
+本地开发、设备联调和发布环境的差异见
+[`APP_ENVIRONMENT_CONTRACT.md`](APP_ENVIRONMENT_CONTRACT.md)。涉及文件读取、artifact 保存、能力调用模拟和队列行为时，应用必须使用该环境契约，不得直接依赖开发机路径或宿主 NAS socket。
+
 ## 设计目标
 
 Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声明、安装状态、用户权限和暴露策略注册能力，不允许通过隐藏脚本、隐式技能注入、宿主目录扫描或临时环境变量把功能塞进 Agent。
@@ -11,6 +14,11 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
 - 应用声明：`manifests/app-store.json` 中的 `agentCapabilities`。
 - 应用实现：应用容器或 Unix socket 提供受控 HTTP endpoint。
 - 系统暴露：NexusGen 将能力注册为 AI tools 和 `/api/capabilities` API。
+
+生产者应用不得把能力硬绑定到某个具体 Agent runtime。应用只声明自己提供的
+`domain`、`catalog`、权限和 endpoint；Hermes 这类消费者 runtime 通过
+`runtimeToolAccess` 声明自己允许的 domain、tool、权限和风险等级。NexusGen 在
+运行时动态匹配，因此先安装 runtime、后安装能力应用也能获得新能力。
 
 ## Manifest 字段
 
@@ -23,10 +31,18 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
       "id": "image.generate",
       "name": "Generate Image",
       "description": "Generate an image from a prompt.",
-      "category": "ai_generation",
+      "category": "media",
+      "domain": "generation",
       "version": "1.0.0",
       "enabled": true,
       "tags": ["image", "generation"],
+      "catalog": {
+        "operationKind": 7,
+        "costClass": 3,
+        "latencyClass": 3,
+        "sideEffectLevel": 2,
+        "outputFileTypes": ["image/png"]
+      },
       "tool": {
         "toolName": "generateImage",
         "endpoint": {
@@ -72,6 +88,13 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
 
 `id` 是应用内稳定能力 ID。升级版本时不能随意改变，否则系统会认为这是新能力。
 
+`domain` 是通用能力域，消费者 runtime 应按 domain 做能力发现策略。当前常用
+值包括 `file`、`media`、`download`、`generation` 等，不要使用应用名或 runtime
+名作为 domain。
+
+`catalog` 使用数字枚举描述操作类型、成本、延迟和副作用。高成本或高延迟能力会
+默认进入异步队列治理。
+
 `tool.toolName` 是 NexusGen 对外暴露的工具名。它必须全局稳定，并且不能复用已有工具名表达不同语义。
 
 `tool.endpoint.path` 是应用实现的 HTTP 路径。路径必须以单个 `/` 开头，不能包含 `.` 或 `..` 路径段。
@@ -104,6 +127,95 @@ system_admin
 
 - `http`：NexusGen 通过应用容器 HTTP endpoint 调用。
 - `unix_http`：NexusGen 通过受控 Unix socket 调用；此时必须声明 `tool.socketPath`。
+
+## 本地安装器与升级协议
+
+大型 runtime 应用必须把安装器包、运行时代码、模型资产、workspace 和 Docker 镜像分层处理。升级应用版本时，不允许要求用户先卸载再重装；卸载重装会导致巨大镜像、模型或 runtime 资产重复准备，且容易破坏用户已有任务状态。
+
+`component` 中的一方本地安装器字段：
+
+```json
+{
+  "component": {
+    "installerRoot": "/opt/nas-stack/app-installers/example-runtime",
+    "appRoot": "/opt/nas-stack/apps/example-runtime",
+    "installScript": "scripts/install-app.sh",
+    "continueScript": "scripts/continue-install.sh",
+    "updateScript": "scripts/update-app.sh",
+    "uninstallScript": "scripts/uninstall-app.sh",
+    "installerPackageUrl": "https://example.invalid/example-runtime.tar.gz",
+    "installerPackageSha256": "64-char-lowercase-sha256",
+    "installerPackageVersion": "202606",
+    "installerPackageArchiveType": 1
+  }
+}
+```
+
+脚本语义：
+
+- `installScript`：首次安装。可以复制运行时代码、安装 systemd、准备镜像和检查模型资产。
+- `continueScript`：继续未完成安装。用于模型下载完成后继续启动，不得清理已下载资产。
+- `updateScript`：应用版本升级。只替换应用运行时代码、manifest、skill 和服务定义，必须保留模型目录、workspace、任务状态、下载缓存和已有 Docker 镜像。
+- `uninstallScript`：卸载。默认只删除应用运行态；只有用户选择深度清理时才删除应用专属镜像或资产。
+
+脚本参数统一为：
+
+```bash
+--source-root <path>
+--install-root <path>
+```
+
+脚本状态文件必须写入系统指定状态目录，使用数字枚举表达状态，不使用自然语言作为机器可读状态：
+
+```json
+{
+  "schema_version": 1,
+  "component_id": "ai.example-runtime",
+  "install_status": 2,
+  "reason": 0,
+  "phase": 8,
+  "progress_percent": 100,
+  "detail_code": 0,
+  "updated_at": "2026-06-04T00:00:00Z",
+  "install_root": "/opt/nas-stack/apps/example-runtime"
+}
+```
+
+`install_status`：
+
+- `1`：安装或升级中。
+- `2`：已安装并处于 staged/stopped。
+- `3`：模型或外部资产待准备。
+- `4`：失败。
+- `5`：运行中。
+
+`phase`：
+
+- `1`：排队或准备。
+- `2`：复制或替换文件。
+- `3`：激活 skill/capability 资源。
+- `4`：安装或刷新服务。
+- `5`：准备镜像/资产。
+- `6`：等待模型资产。
+- `7`：启动或重启 runtime。
+- `8`：完成。
+- `9`：失败。
+
+升级脚本必须满足：
+
+- 不执行 `docker image rm`。
+- 不删除模型目录、workspace、下载缓存和任务数据库。
+- 不把本来停止的 runtime 拉起；如升级前处于运行态，升级后可以恢复运行。
+- 先停止旧 runtime，再原子替换 `appRoot`，失败时应尽量回滚旧 `appRoot`。
+- 升级完成后重新安装服务定义并重新激活 skill；NexusGen 会在安装器返回后刷新 capability registry。
+
+NexusGen 更新流程：
+
+1. 应用市场发布新 `version` 或 `installerPackageVersion`。
+2. NAS 端发现 `installedVersion != latestVersion`，前端显示更新按钮。
+3. 用户点击更新，调用 `POST /api/store/apps/{id}/update`。
+4. 本地安装器应用必须通过 `updateScript` 完成增量升级。
+5. 后端写入新的 `installedVersion` 并刷新 agent/capability 工具发现。
 
 ## 应用 Endpoint 协议
 
@@ -231,6 +343,32 @@ Job 状态使用数字枚举：
 ## 暴露策略
 
 应用开发者不能假设声明能力后就会被所有入口暴露。系统会基于权限、风险、调用方身份和运行状态裁剪能力。
+
+`agentCapabilityExtensions` 是生产者侧元数据，只能描述能力集合、domain 和是否需要
+技能注入；不能列出 `hermes-agent`、`local-agent` 这类具体消费者作为硬绑定目标。
+消费者 runtime 使用自己的 `runtimeToolAccess` 控制接入。
+
+消费者 runtime 的通用策略示例：
+
+```json
+{
+  "runtimeToolAccess": {
+    "schemaVersion": 1,
+    "defaultMode": 1,
+    "allowedDomains": ["generation"],
+    "allowedToolNames": [],
+    "deniedToolNames": ["executeShellCommand"],
+    "deniedPermissions": ["file_delete", "shell_run", "system_admin"],
+    "maxRiskLevel": 3,
+    "requiresUserConfirmation": true
+  }
+}
+```
+
+`defaultMode` 使用数字枚举：
+
+- `1`：默认拒绝，只允许 `allowedDomains` 或 `allowedToolNames` 命中的能力。
+- `2`：默认允许，再通过 denied 列表和风险等级裁剪。
 
 推荐暴露规则：
 

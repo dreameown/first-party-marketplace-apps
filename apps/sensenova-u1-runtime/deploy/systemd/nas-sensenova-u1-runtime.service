@@ -1,0 +1,18 @@
+[Unit]
+Description=NAS SenseNova-U1 image runtime
+After=network-online.target docker.service docker.socket
+Wants=network-online.target docker.service docker.socket
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/nas-sensenova-u1-runtime
+EnvironmentFile=-/etc/nas/nas.env
+ExecStart=/usr/local/bin/nas-error-log-wrapper --module nas-sensenova-u1-runtime -- /opt/nas-sensenova-u1-runtime/scripts/start-runtime.sh
+ExecStop=/opt/nas-sensenova-u1-runtime/scripts/stop-runtime.sh
+TimeoutStartSec=0
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

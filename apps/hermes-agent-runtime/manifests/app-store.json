@@ -26,6 +26,7 @@
     "appRoot": "/opt/nas-stack/apps/hermes-agent-runtime",
     "installScript": "scripts/install-app.sh",
     "continueScript": "scripts/continue-install.sh",
+    "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
     "skills": [
       {
@@ -118,13 +119,19 @@
       "generateImage"
     ],
     "allowedDomains": [
-      "ai_generation",
-      "file_gateway"
+      "generation",
+      "file"
     ],
     "deniedToolNames": [
       "writeLocalFile",
       "executeShellCommand"
     ],
+    "deniedPermissions": [
+      "file_delete",
+      "shell_run",
+      "system_admin"
+    ],
+    "maxRiskLevel": 3,
     "requiresUserConfirmation": true
   }
 }

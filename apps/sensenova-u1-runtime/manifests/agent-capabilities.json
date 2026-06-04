@@ -1,0 +1,130 @@
+{
+  "agentCapabilities": [
+    {
+      "id": "sensenova-generate-image",
+      "name": "Generate SenseNova image",
+      "description": "Create an image through the NAS-local SenseNova-U1 runtime.",
+      "category": "media",
+      "domain": "generation",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["image", "sensenova", "local"],
+      "catalog": {
+        "operationKind": 7,
+        "costClass": 3,
+        "latencyClass": 3,
+        "sideEffectLevel": 2,
+        "outputFileTypes": ["image/png"],
+        "tags": ["image", "generation", "local"]
+      },
+      "tool": {
+        "toolName": "sensenovaGenerateImage",
+        "componentId": "ai.sensenova-u1",
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/images/generations"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/sensenova-u1/runtime.sock",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "prompt": { "type": "string" },
+            "width": { "type": "integer" },
+            "height": { "type": "integer" },
+            "steps": { "type": "integer" },
+            "seed": { "type": "integer" }
+          },
+          "required": ["prompt"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "sensenova-edit-image",
+      "name": "Edit SenseNova image",
+      "description": "Edit an existing image through the NAS-local SenseNova-U1 runtime.",
+      "category": "media",
+      "domain": "generation",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["image", "edit", "sensenova", "local"],
+      "catalog": {
+        "operationKind": 4,
+        "costClass": 3,
+        "latencyClass": 3,
+        "sideEffectLevel": 2,
+        "outputFileTypes": ["image/png"],
+        "tags": ["image", "edit", "generation", "local"]
+      },
+      "tool": {
+        "toolName": "sensenovaEditImage",
+        "componentId": "ai.sensenova-u1",
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/images/edits"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/sensenova-u1/runtime.sock",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "prompt": { "type": "string" },
+            "input_image": { "type": "string" },
+            "steps": { "type": "integer" },
+            "seed": { "type": "integer" }
+          },
+          "required": ["prompt", "input_image"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read", "file_write"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "sensenova-get-task",
+      "name": "Get SenseNova task",
+      "description": "Read a SenseNova-U1 runtime task by id.",
+      "category": "media",
+      "domain": "generation",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["image", "task", "sensenova"],
+      "catalog": {
+        "operationKind": 1,
+        "costClass": 1,
+        "latencyClass": 1,
+        "sideEffectLevel": 1,
+        "tags": ["image", "task", "generation"]
+      },
+      "tool": {
+        "toolName": "sensenovaGetTask",
+        "componentId": "ai.sensenova-u1",
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/tasks"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/sensenova-u1/runtime.sock",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "task_id": { "type": "string" }
+          },
+          "required": ["task_id"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": [],
+        "timeoutMs": 10000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    }
+  ]
+}

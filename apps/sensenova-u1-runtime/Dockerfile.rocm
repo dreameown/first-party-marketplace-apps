@@ -1,0 +1,32 @@
+ARG GO_BUILD_IMAGE=golang:1.24-bookworm
+FROM ${GO_BUILD_IMAGE} AS api-build
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sensenova-u1-runtime ./cmd/runtime
+
+ARG NAS_AI_TORCH_ROCM_IMAGE=nas-ai-torch-rocm:torch-rocm6.3
+FROM ${NAS_AI_TORCH_ROCM_IMAGE}
+
+LABEL org.nas.image.layer="sensenova-u1-runtime"
+LABEL org.nas.image.component="ai.sensenova-u1"
+
+ENV PATH=/opt/venv/bin:$PATH
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
+    accelerate \
+    diffusers \
+    einops \
+    gguf \
+    pillow \
+    protobuf \
+    safetensors \
+    sentencepiece \
+    transformers
+
+COPY --from=api-build /out/sensenova-u1-runtime /sensenova-u1-runtime
+WORKDIR /runtime/SenseNova-U1
+ENTRYPOINT ["/sensenova-u1-runtime"]

@@ -29,13 +29,18 @@ services:
     command: ["gateway", "run"]
     depends_on:
       - nas-ai-gateway-proxy
-    user: "${HERMES_AGENT_UID:-1000}:${HERMES_AGENT_GID:-1000}"
     read_only: true
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
     tmpfs:
+      - /run:size=64m,mode=0755,exec
       - /tmp:size=256m,mode=1777
       - /var/tmp:size=128m,mode=1777
     networks:
@@ -52,10 +57,10 @@ services:
       - "127.0.0.1:${HERMES_AGENT_HOST_PORT:-38643}:8642"
     volumes:
       - type: bind
-        source: ${HERMES_AGENT_DATA_HOST:-/data/tank/nas-workspaces/hermes-agent}
+        source: ${HERMES_AGENT_DATA_HOST:?HERMES_AGENT_DATA_HOST must be resolved from nas-config}
         target: /opt/data
       - type: bind
-        source: ${HERMES_AGENT_WORKSPACE_HOST:-/data/tank/nas-workspaces/hermes-agent/workspace}
+        source: ${HERMES_AGENT_WORKSPACE_HOST:?HERMES_AGENT_WORKSPACE_HOST must be resolved from nas-config}
         target: /workspace
       - type: bind
         source: ./skills

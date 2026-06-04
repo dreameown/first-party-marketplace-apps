@@ -1,0 +1,59 @@
+x-nas-logging: &nas-logging
+  driver: local
+  options:
+    max-size: ${NAS_DOCKER_LOG_MAX_SIZE:-20m}
+    max-file: "${NAS_DOCKER_LOG_MAX_FILE:-5}"
+
+services:
+  sensenova-u1-runtime:
+    image: ${SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}
+    build:
+      context: .
+      dockerfile: Dockerfile.rocm
+      args:
+        NAS_AI_TORCH_ROCM_IMAGE: ${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}
+    container_name: nas-sensenova-u1-runtime
+    restart: unless-stopped
+    logging: *nas-logging
+    command: ["/sensenova-u1-runtime", "-config", "/config/runtime.json"]
+    volumes:
+      - type: bind
+        source: "${SENSENOVA_U1_CONFIG_HOST:?SENSENOVA_U1_CONFIG_HOST must point to generated runtime.json}"
+        target: /config/runtime.json
+        read_only: true
+      - type: bind
+        source: "${SENSENOVA_U1_MODEL_ROOT_HOST:?SENSENOVA_U1_MODEL_ROOT_HOST must be resolved from nas-config}"
+        target: /models/sensenova-u1
+        read_only: true
+      - type: bind
+        source: "${SENSENOVA_U1_WORKSPACE_HOST:?SENSENOVA_U1_WORKSPACE_HOST must be resolved from nas-config}"
+        target: /workspace
+      - type: bind
+        source: "${SENSENOVA_U1_SOURCE_HOST:?SENSENOVA_U1_SOURCE_HOST must point to SenseNova-U1 runtime source}"
+        target: /runtime/SenseNova-U1
+        read_only: true
+      - type: bind
+        source: /run/nas
+        target: /run/nas
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/kfd:/dev/kfd
+    group_add:
+      - "${SENSENOVA_U1_DRI_CARD_GID:-44}"
+      - "${SENSENOVA_U1_DRI_RENDER_GID:-992}"
+    ipc: host
+    shm_size: "${SENSENOVA_U1_SHM_SIZE:-16gb}"
+    cap_add:
+      - IPC_LOCK
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "python3 - <<'PY'\nimport http.client, socket, sys\nsock='/run/nas/sensenova-u1/runtime.sock'\nclass U(http.client.HTTPConnection):\n def connect(self):\n  s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sock); self.sock=s\nc=U('unix', timeout=3); c.request('GET','/health'); r=c.getresponse(); sys.exit(0 if r.status == 200 else 1)\nPY"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s

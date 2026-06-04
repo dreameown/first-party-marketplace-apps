@@ -9,7 +9,8 @@ not require Hermes-specific pages or routes in the NexusGen shell.
 - Default host endpoint: `http://127.0.0.1:38643/v1`
 - Default web endpoint: `http://127.0.0.1:38645`
 - Default model id: `hermes-agent`
-- Host data root: `/data/tank/nas-workspaces/hermes-agent`
+- Host data root: `${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime` or
+  `${NAS_WEED_MOUNT_HOST}/${NAS_AI_WORKSPACE_REL}/agent/hermes-runtime`
 - App-scoped skill source: Hermes official optional skills (`official`)
 - Container workspace: `/workspace`
 
@@ -35,9 +36,15 @@ skills must not be added to the base NexusGen system skill list.
 ## Runtime tool access
 
 `manifests/app-store.json` declares `runtimeToolAccess` with numeric policy
-states. The default is deny; only listed domains or tool names should be exposed
-by a mediated tool proxy. File access remains file-gateway mediated, and
-generated artifacts remain drafts until the user saves or exports them.
+states. The default is deny; only listed domains or tool names are exposed by
+the NexusGen mediated tool proxy. The policy is evaluated against the current
+capability registry at runtime, so Hermes does not need to be reinstalled when a
+new producer app such as an image generator is installed later.
+
+Producer apps must not name Hermes directly. They declare `domain`, `catalog`,
+permissions, and endpoint metadata; Hermes declares which domains and risk
+levels it accepts. File access remains file-gateway mediated, and generated
+artifacts remain drafts until the user saves or exports them.
 
 ## Install
 

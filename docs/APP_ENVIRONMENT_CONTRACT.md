@@ -1,0 +1,279 @@
+# Marketplace App Environment Contract
+
+本文档面向 Marketplace 应用开发者，定义本地开发、设备联调、最终发布三种环境的边界。目标是让应用在本地可以模拟文件读取、artifact 保存、能力调用和队列行为，同时发布后不依赖本地路径、隐藏环境变量或宿主权限。
+
+## 环境分层
+
+应用必须同时满足三种环境：
+
+| 环境 | 用途 | 数据来源 | 允许访问 |
+| --- | --- | --- | --- |
+| local simulator | 开发者本机开发和自动化测试 | fixture、临时 artifact、模拟用户上下文 | 只访问本地模拟 broker |
+| device staging | NAS 设备安装前/安装后联调 | NexusGen staging API、真实权限、真实队列 | 只访问 NexusGen mediated API |
+| release production | 应用市场正式发布 | NexusGen production API、真实用户授权 | 只访问 manifest 声明的受控能力 |
+
+同一个应用不能为三种环境维护三套不同业务逻辑。环境差异只能在 broker adapter 和配置文件中体现。
+
+## 统一原则
+
+应用能力不得直接依赖：
+
+- 开发机绝对路径。
+- NAS 宿主数据盘 mount。
+- NAS 原始 Unix socket。
+- Docker socket。
+- 隐藏环境变量开关。
+- 只有本地存在、发布包不存在的临时脚本。
+
+应用应依赖：
+
+- `manifests/app-store.json` 中声明的能力和权限。
+- NexusGen App Broker 协议。
+- 显式的 local dev config 文件。
+- fixture 数据和模拟 artifact root。
+
+## 本地开发配置
+
+本地开发配置建议放在应用目录下的 `dev/local-app-broker.json`。该文件不进入发布包，发布包只能包含 manifest、runtime、installer、静态资源和测试过的默认配置模板。
+
+示例：
+
+```json
+{
+  "schemaVersion": 1,
+  "mode": 1,
+  "appId": "ai.sensenova-u1",
+  "user": {
+    "userId": "dev-user",
+    "role": 1,
+    "permissions": ["file_read", "file_write", "app_tool_call"]
+  },
+  "broker": {
+    "baseUrl": "http://127.0.0.1:39080",
+    "token": "dev-only-token"
+  },
+  "fixtures": {
+    "fileRoot": "./dev/fixtures/files",
+    "artifactRoot": "./dev/artifacts"
+  }
+}
+```
+
+`mode` 使用数字枚举：
+
+- `1`：local simulator。
+- `2`：device staging。
+- `3`：release production。
+
+应用启动时应通过显式参数读取本地配置：
+
+```bash
+./runtime --app-broker-config ./dev/local-app-broker.json
+```
+
+不要把本地配置路径做成隐式环境变量默认值。环境变量只能用于容器编排或系统服务注入已有配置路径，不能改变能力权限、文件访问策略或发布行为。
+
+## App Broker 协议
+
+本地模拟和正式发布都应暴露同一组 broker 能力。差异在实现，不在应用代码。
+
+### 读取文件
+
+应用拿到的输入应是文件引用，不是宿主路径。
+
+```json
+{
+  "fileRef": {
+    "id": "dev-file-1",
+    "name": "input.png",
+    "mimeType": "image/png"
+  }
+}
+```
+
+应用通过 broker 读取：
+
+```http
+POST /v1/files/read
+Content-Type: application/json
+```
+
+```json
+{
+  "fileRef": {
+    "id": "dev-file-1"
+  },
+  "range": {
+    "offset": 0,
+    "limit": 1048576
+  }
+}
+```
+
+本地 simulator 从 `fixtures.fileRoot` 读取映射文件；release production 由 NexusGen 校验用户权限后通过 file-gateway 读取。
+
+### 写入 artifact
+
+应用生成文件后先写入 artifact draft，不直接写用户文件区。
+
+```http
+POST /v1/artifacts/create
+Content-Type: application/json
+```
+
+```json
+{
+  "name": "generated.png",
+  "mimeType": "image/png",
+  "source": {
+    "type": 1,
+    "path": "/workspace/outputs/generated.png"
+  }
+}
+```
+
+`source.type` 使用数字枚举：
+
+- `1`：本地工作区文件。
+- `2`：远程 URL。
+- `3`：inline small payload。
+
+返回：
+
+```json
+{
+  "artifact": {
+    "id": "artifact-dev-1",
+    "mimeType": "image/png",
+    "url": "/api/generated-artifacts/artifact-dev-1"
+  }
+}
+```
+
+用户是否保存到文件区由 NexusGen 控制，应用不能绕过用户确认或文件权限。
+
+### 调用其他能力
+
+应用如果需要调用系统能力，应通过 capability API，而不是直接调用其他应用容器。
+
+```http
+POST /v1/capabilities/invoke
+Content-Type: application/json
+```
+
+```json
+{
+  "capabilityId": "generateImage",
+  "mode": 2,
+  "arguments": {
+    "prompt": "A clean product image"
+  }
+}
+```
+
+`mode` 使用数字枚举：
+
+- `1`：同步调用。
+- `2`：异步 job。
+
+本地 simulator 可以返回固定 fixture job；release production 由 NexusGen 写入 `capability_jobs` 并执行队列治理。
+
+Agent runtime 应通过 NexusGen 的 mediated runtime access API 获取可用能力，不要在安装时
+固化工具列表：
+
+```http
+GET /api/capabilities/-/runtime-access/{runtimeInstallId}
+POST /api/capabilities/-/runtime-access/{runtimeInstallId}/{capabilityId}/invoke
+```
+
+该 API 会读取 runtime 的 `runtimeToolAccess`，再动态匹配当前能力注册表。先安装
+runtime、后安装能力应用时，不需要重新安装 runtime。
+
+## 本地模拟要求
+
+本地 simulator 必须模拟以下行为：
+
+- 用户身份和权限。
+- 文件读取成功、权限不足、文件不存在。
+- artifact 创建成功和大小超限。
+- capability 同步调用和异步 job。
+- 队列满、运行超时、取消请求。
+- provider 不可用。
+
+本地 simulator 不需要模拟所有 NAS 服务，但必须覆盖应用声明能力中用到的 broker endpoint。
+
+建议测试矩阵：
+
+| 场景 | 期望 |
+| --- | --- |
+| 有 `file_read` 权限读取 fixture | 成功 |
+| 无 `file_read` 权限读取 fixture | 返回权限错误 code |
+| 生成 artifact | 返回 artifact id 和 url |
+| 队列已满 | 返回 429 和稳定 numeric code |
+| job 取消 | 返回状态 `5` |
+| provider 超时 | job 状态变为 `4` |
+
+## Device Staging
+
+device staging 使用真实 NexusGen API，但可以使用 staging channel 的 app manifest。
+
+要求：
+
+- 使用与 release 相同的 app package。
+- 使用 staging channel 发布 metadata。
+- 权限确认、队列、artifact 保存都走真实服务。
+- 只允许打开调试日志，不允许改变权限模型。
+
+推荐流程：
+
+```bash
+cd nas_center/center-app-store
+npm run seed:store-app -- \
+  --channel beta \
+  --manifest ../../first-party-marketplace-apps/apps/<app-id>/manifests/app-store.json
+```
+
+然后在 NAS 设备上从 beta channel 安装应用。
+
+## Release Production
+
+release production 只能消费已构建并上传的应用包。
+
+发布包必须包含：
+
+- `manifests/app-store.json`
+- runtime 代码和静态资源
+- installer scripts
+- systemd 或 compose 定义
+- 默认配置模板
+- capability manifest
+
+发布包不得包含：
+
+- `dev/local-app-broker.json`
+- fixture 数据
+- 本地 mock server
+- 开发机绝对路径
+- 未声明权限的访问脚本
+- 一次性 seed 脚本
+
+Center App Store 只保存 manifest 解析后的 metadata、installer bundle URL、checksum 和版本。应用自己的安装脚本必须在应用包里，不得散落在 `center-app-store/scripts`。
+
+## 应用开发者检查清单
+
+本地开发完成前：
+
+- 应用可通过 local simulator 跑通所有声明能力。
+- 所有文件输入都是 `fileRef`，不是路径字符串。
+- 所有输出先进入 artifact draft。
+- 本地 fixture 不进入发布包。
+- 本地和发布使用同一套 endpoint 请求/响应结构。
+
+发布前：
+
+- `app-store.json` 权限最小化。
+- `agentCapabilities` 与实际 endpoint 一致。
+- 慢任务默认可异步。
+- 队列满、取消、超时有稳定错误码或状态码。
+- 包内不包含开发配置和 mock 数据。
+- Center App Store 使用通用 seed 脚本读取 manifest，不新增应用专用脚本。
