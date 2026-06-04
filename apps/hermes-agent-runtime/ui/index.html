@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hermes Agent</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111316;
+        --panel: #191d22;
+        --panel-2: #20262d;
+        --border: #303944;
+        --text: #f4f7fb;
+        --muted: #9aa7b5;
+        --accent: #42c4a3;
+        --danger: #ff6b6b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      .shell {
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        min-height: 100vh;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+      }
+      h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 650;
+      }
+      .status {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      main {
+        overflow: auto;
+        padding: 18px;
+      }
+      .messages {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-width: 980px;
+        margin: 0 auto;
+      }
+      .message {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px 14px;
+        background: var(--panel);
+        white-space: pre-wrap;
+      }
+      .message.user {
+        background: var(--panel-2);
+      }
+      .message .role {
+        display: block;
+        margin-bottom: 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      form {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+        padding: 14px 18px;
+        border-top: 1px solid var(--border);
+        background: var(--panel);
+      }
+      textarea {
+        width: 100%;
+        min-height: 46px;
+        max-height: 160px;
+        resize: vertical;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px;
+        color: var(--text);
+        background: #0f1215;
+        outline: none;
+      }
+      button {
+        min-width: 86px;
+        border: 0;
+        border-radius: 8px;
+        padding: 0 16px;
+        color: #061310;
+        background: var(--accent);
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: .55;
+      }
+      .error {
+        color: var(--danger);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <h1>Hermes Agent</h1>
+        <span class="status" id="status">ready</span>
+      </header>
+      <main>
+        <div class="messages" id="messages">
+          <div class="message">
+            <span class="role">system</span>
+            Hermes 独立运行在卖场应用容器中。文件和系统工具访问由应用声明的策略控制，不直接挂载宿主机。
+          </div>
+        </div>
+      </main>
+      <form id="form">
+        <textarea id="prompt" placeholder="输入任务..."></textarea>
+        <button id="send" type="submit">发送</button>
+      </form>
+    </div>
+    <script>
+      const messages = document.getElementById('messages');
+      const form = document.getElementById('form');
+      const promptInput = document.getElementById('prompt');
+      const sendButton = document.getElementById('send');
+      const statusEl = document.getElementById('status');
+      const history = [];
+
+      function append(role, text, className) {
+        const item = document.createElement('div');
+        item.className = `message ${className || ''}`.trim();
+        const roleEl = document.createElement('span');
+        roleEl.className = 'role';
+        roleEl.textContent = role;
+        item.appendChild(roleEl);
+        item.appendChild(document.createTextNode(text));
+        messages.appendChild(item);
+        item.scrollIntoView({ block: 'end' });
+        return item;
+      }
+
+      function setBusy(busy) {
+        sendButton.disabled = busy;
+        promptInput.disabled = busy;
+        statusEl.textContent = busy ? 'running' : 'ready';
+      }
+
+      async function send(prompt) {
+        history.push({ role: 'user', content: prompt });
+        append('user', prompt, 'user');
+        setBusy(true);
+        const assistant = append('assistant', '');
+        try {
+          const response = await fetch('/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: 'hermes-agent',
+              stream: false,
+              messages: history,
+            }),
+          });
+          const rawText = await response.text();
+          if (!response.ok) throw new Error(rawText || `HTTP ${response.status}`);
+          const payload = rawText ? JSON.parse(rawText) : {};
+          const content = payload.choices?.[0]?.message?.content || payload.content || '';
+          assistant.appendChild(document.createTextNode(String(content || '已完成。')));
+          history.push({ role: 'assistant', content: String(content || '') });
+        } catch (error) {
+          assistant.classList.add('error');
+          assistant.appendChild(document.createTextNode(error?.message || String(error)));
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const prompt = promptInput.value.trim();
+        if (!prompt) return;
+        promptInput.value = '';
+        void send(prompt);
+      });
+    </script>
+  </body>
+</html>

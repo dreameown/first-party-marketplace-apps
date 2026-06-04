@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=hermes-runtime-common.sh
+source "${ROOT}/scripts/hermes-runtime-common.sh"
+
+hermes_resolve_runtime_env
+STATE_DIR="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
+mkdir -p "${HERMES_AGENT_DATA_HOST}" "${HERMES_AGENT_WORKSPACE_HOST}"
+chown -R "${HERMES_AGENT_UID}:${HERMES_AGENT_GID}" "${HERMES_AGENT_DATA_HOST}" "${HERMES_AGENT_WORKSPACE_HOST}"
+
+hermes_log "start web entrypoint on 127.0.0.1:${HERMES_WEB_HOST_PORT}"
+hermes_compose "${ROOT}" up -d hermes-web
+hermes_write_state "${STATE_DIR}" 3 0 6 70 0 "${ROOT}"

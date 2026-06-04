@@ -1,0 +1,15 @@
+[Unit]
+Description=NAS Hermes Agent Runtime
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/nas-stack/apps/hermes-agent-runtime
+ExecStart=/opt/nas-stack/apps/hermes-agent-runtime/scripts/start-runtime.sh
+ExecStop=/opt/nas-stack/apps/hermes-agent-runtime/scripts/stop-runtime.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

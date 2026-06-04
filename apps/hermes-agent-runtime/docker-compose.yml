@@ -1,0 +1,95 @@
+services:
+  nas-ai-gateway-proxy:
+    build:
+      context: .
+      dockerfile: proxy.Dockerfile
+    image: nas/hermes-runtime-socket-proxy:20260604
+    container_name: nas-hermes-ai-gateway-proxy
+    restart: unless-stopped
+    command: ["/opt/nas/bin/socket-http-proxy", "8644", "/run/nas/ai-gateway.sock"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    networks:
+      - hermes-runtime
+    volumes:
+      - type: bind
+        source: ${NAS_RUN_HOST:-/run/nas}
+        target: /run/nas
+        read_only: true
+
+  hermes-agent-runtime:
+    image: ${HERMES_AGENT_IMAGE:-nousresearch/hermes-agent:latest}
+    container_name: nas-hermes-agent-runtime
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    depends_on:
+      - nas-ai-gateway-proxy
+    user: "${HERMES_AGENT_UID:-1000}:${HERMES_AGENT_GID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /var/tmp:size=128m,mode=1777
+    networks:
+      - hermes-runtime
+    environment:
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: ${HERMES_AGENT_API_KEY:-}
+      OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
+      OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
+      NAS_HERMES_WORKSPACE_DIR: /workspace
+    ports:
+      - "127.0.0.1:${HERMES_AGENT_HOST_PORT:-38643}:8642"
+    volumes:
+      - type: bind
+        source: ${HERMES_AGENT_DATA_HOST:-/data/tank/nas-workspaces/hermes-agent}
+        target: /opt/data
+      - type: bind
+        source: ${HERMES_AGENT_WORKSPACE_HOST:-/data/tank/nas-workspaces/hermes-agent/workspace}
+        target: /workspace
+      - type: bind
+        source: ./skills
+        target: /opt/nas/hermes-app-skills
+        read_only: true
+
+  hermes-web:
+    image: nginx:1.27-alpine
+    container_name: nas-hermes-agent-web
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /var/cache/nginx:size=16m,mode=0755,uid=101,gid=101
+      - /var/run:size=8m,mode=0755,uid=101,gid=101
+      - /tmp:size=16m,mode=1777,uid=101,gid=101
+    networks:
+      - hermes-runtime
+    ports:
+      - "127.0.0.1:${HERMES_WEB_HOST_PORT:-38645}:8080"
+    volumes:
+      - type: bind
+        source: ./ui/nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+      - type: bind
+        source: ./ui
+        target: /usr/share/nginx/html
+        read_only: true
+
+networks:
+  hermes-runtime:
+    name: nas-hermes-runtime

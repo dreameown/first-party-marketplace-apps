@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "id": "agent.hermes-runtime",
+  "name": "Hermes Agent Runtime",
+  "displayName": "Hermes Agent",
+  "desktopName": "Hermes Agent",
+  "subtitle": "Autonomous agent runtime for Git installs and long-running workflows",
+  "shortDescription": "Installs the Hermes Agent runtime as a bounded NexusGen agent engine.",
+  "description": "Hermes Agent is an optional runtime for autonomous long-running execution. NexusGen routes complete agent runs to Hermes instead of wrapping it as a tool or injecting app skills. The container is limited to its own workspace and reaches NAS file/AI services only through internal HTTP proxies.",
+  "type": "docker",
+  "category": "ai",
+  "icon": "sparkles",
+  "version": "20260604.10",
+  "size": "Hermes Agent Docker runtime",
+  "isOfficial": true,
+  "publisher": "NAS AI System",
+  "dockerImage": "nousresearch/hermes-agent:latest",
+  "webPort": 38645,
+  "lifecyclePolicy": 1,
+  "installMode": 2,
+  "component": {
+    "id": "agent.hermes-runtime",
+    "serviceName": "nas-hermes-agent-runtime",
+    "stateKey": "hermes-agent-runtime",
+    "installerRoot": "/opt/nas-stack/app-installers/hermes-agent-runtime",
+    "appRoot": "/opt/nas-stack/apps/hermes-agent-runtime",
+    "installScript": "scripts/install-app.sh",
+    "continueScript": "scripts/continue-install.sh",
+    "uninstallScript": "scripts/uninstall-app.sh",
+    "skills": [
+      {
+        "id": "hermes-official-skill-library",
+        "name": "Hermes Official Skill Library",
+        "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
+        "category": "hermes",
+        "version": "20260604.10",
+        "enabled": true,
+        "sourceType": 1,
+        "trustLevel": 1,
+        "loadMode": 1,
+        "relativePath": "hermes/hermes-official",
+        "installPath": "skills/hermes-official",
+        "source": "official",
+        "catalogUrl": "https://hermes-agent.nousresearch.com/docs/reference/skills-catalog",
+        "tags": [
+          "hermes",
+          "official",
+          "skills"
+        ]
+      }
+    ],
+    "skillSources": [
+      {
+        "id": "official",
+        "name": "Hermes official optional skills",
+        "sourceType": 1,
+        "trustLevel": 1,
+        "loadMode": 1,
+        "source": "official",
+        "catalogUrl": "https://hermes-agent.nousresearch.com/docs/reference/skills-catalog",
+        "enabled": true
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "hermes-official-skill-library",
+      "name": "Hermes Official Skill Library",
+      "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
+      "category": "hermes",
+      "version": "20260604.10",
+      "enabled": true,
+      "sourceType": 1,
+      "trustLevel": 1,
+      "loadMode": 1,
+      "relativePath": "hermes/hermes-official",
+      "installPath": "skills/hermes-official",
+      "source": "official",
+      "catalogUrl": "https://hermes-agent.nousresearch.com/docs/reference/skills-catalog",
+      "tags": [
+        "hermes",
+        "official",
+        "skills"
+      ]
+    }
+  ],
+  "skillSources": [
+    {
+      "id": "official",
+      "name": "Hermes official optional skills",
+      "sourceType": 1,
+      "trustLevel": 1,
+      "loadMode": 1,
+      "source": "official",
+      "catalogUrl": "https://hermes-agent.nousresearch.com/docs/reference/skills-catalog",
+      "enabled": true
+    }
+  ],
+  "agentRuntime": {
+    "engineId": 2,
+    "engineName": "hermes-agent",
+    "apiBaseUrl": "http://127.0.0.1:38643/v1",
+    "model": "hermes-agent",
+    "workspacePath": "/workspace",
+    "aiGatewayBaseUrl": "http://nas-ai-gateway-proxy:8644/v1",
+    "fileGatewayAccess": 2,
+    "artifactSaveMode": 2,
+    "skillInjection": false,
+    "hostDockerSocket": false,
+    "hostFilesystemMount": false
+  },
+  "runtimeToolAccess": {
+    "schemaVersion": 1,
+    "defaultMode": 1,
+    "fileGatewayAccess": 2,
+    "artifactSaveMode": 2,
+    "allowedToolNames": [
+      "generateImage"
+    ],
+    "allowedDomains": [
+      "ai_generation",
+      "file_gateway"
+    ],
+    "deniedToolNames": [
+      "writeLocalFile",
+      "executeShellCommand"
+    ],
+    "requiresUserConfirmation": true
+  }
+}
