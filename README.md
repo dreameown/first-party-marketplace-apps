@@ -9,6 +9,7 @@ skill injection or broad host mounts.
 ## Layout
 
 - `apps/hermes-agent-runtime`: Hermes agent runtime engine package.
+- `docs/CAPABILITY_APP_DEVELOPMENT.md`: capability manifest, endpoint, API, queue, and exposure protocol for app developers.
 
 ## Capability Model
 
@@ -17,6 +18,9 @@ First-party apps use explicit capability declarations:
 - `agentCapabilities`: app tools exposed through NexusGen's capability registry.
 - `agentCapabilityExtensions`: which agent engines can use those capabilities.
 - `agentRuntime`: runtime engine metadata for full agent runtimes such as Hermes.
+
+For app development requirements and the public capability API contract, read
+[`docs/CAPABILITY_APP_DEVELOPMENT.md`](docs/CAPABILITY_APP_DEVELOPMENT.md).
 
 Hermes-specific rules:
 
