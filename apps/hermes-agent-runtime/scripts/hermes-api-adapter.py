@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 DEFAULT_MODEL_NAME = "hermes-agent"
 JSON_CONTENT_TYPE = "application/json; charset=utf-8"
 MAX_SESSION_MESSAGES = 40
-HERMES_COMMAND_TIMEOUT_SECONDS = 180
+HERMES_COMMAND_TIMEOUT_SECONDS = 600
 API_SERVER_HOST = "0.0.0.0"
 API_SERVER_PORT = 8642
 BRIDGE_CONTEXT_TTL_SECONDS = 240
@@ -869,7 +869,7 @@ def invoke_runtime_capability(
     if authorization and not use_gateway_identity:
         request.add_header("Authorization", authorization)
     try:
-        with urlopen(request, timeout=180) as response:
+        with urlopen(request, timeout=600) as response:
             response_body = response.read().decode("utf-8")
     except HTTPError as exc:
         response_body = exc.read().decode("utf-8", errors="replace")

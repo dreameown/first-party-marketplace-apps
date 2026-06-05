@@ -42,7 +42,7 @@ def _invoke_capability(capability_id: str, arguments: dict[str, Any]) -> dict[st
     request.add_header("Content-Type", "application/json; charset=utf-8")
     request.add_header(BRIDGE_CONTEXT_HEADER, request_id)
     try:
-        with urlopen(request, timeout=180) as response:
+        with urlopen(request, timeout=600) as response:
             raw = response.read().decode("utf-8")
     except HTTPError as exc:
         raw = exc.read().decode("utf-8")
@@ -154,7 +154,7 @@ class NexusGenImageGenProvider(ImageGenProvider):
         arguments = dict(kwargs)
         arguments["prompt"] = normalized_prompt
         arguments["aspect_ratio"] = normalized_aspect_ratio
-        result = _capability_result(_invoke_capability("image.generate", arguments))
+        result = _capability_result(_invoke_capability("generateImage", arguments))
         image = _first_image_url(result)
         if not image:
             return error_response(

@@ -31,7 +31,7 @@ def _invoke_capability(capability_id: str, arguments: dict) -> dict:
     request.add_header("Content-Type", "application/json; charset=utf-8")
     request.add_header(BRIDGE_CONTEXT_HEADER, request_id)
     try:
-        with urlopen(request, timeout=180) as response:
+        with urlopen(request, timeout=600) as response:
             raw = response.read().decode("utf-8")
     except HTTPError as exc:
         raw = exc.read().decode("utf-8")
@@ -93,7 +93,7 @@ def _generate_image(params, **kwargs):
         }, ensure_ascii=False)
     arguments = dict(params)
     arguments["prompt"] = prompt
-    result = _capability_result(_invoke_capability("image.generate", arguments))
+    result = _capability_result(_invoke_capability("generateImage", arguments))
     markdown = _image_result_markdown(result)
     if markdown:
         result = dict(result)

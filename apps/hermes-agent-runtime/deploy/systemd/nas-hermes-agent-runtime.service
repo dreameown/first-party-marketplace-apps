@@ -7,6 +7,7 @@ Wants=docker.service network-online.target
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/nas-stack/apps/hermes-agent-runtime
+EnvironmentFile=-/var/lib/nas/app-installers/hermes-agent-runtime/runtime.env
 ExecStart=/opt/nas-stack/apps/hermes-agent-runtime/scripts/start-runtime.sh
 ExecStop=/opt/nas-stack/apps/hermes-agent-runtime/scripts/stop-runtime.sh
 TimeoutStartSec=300

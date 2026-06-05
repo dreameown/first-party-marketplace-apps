@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260605.12"
+HERMES_PACKAGE_VERSION="20260606.1"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -19,6 +19,7 @@ HERMES_PULL_ATTEMPT_TIMEOUT_SECONDS="1800"
 HERMES_EDGE_PROXY_CONFIG_DIR="/var/lib/nas/edge-proxy.d"
 HERMES_EDGE_PROXY_FRAGMENT="hermes-agent-runtime.json"
 HERMES_API_KEY_FILE="api-server-key"
+HERMES_RUNTIME_ENV_FILE="runtime.env"
 HERMES_NGINX_RUNTIME_CONF="nginx-runtime.conf"
 HERMES_NETWORK_ACCESS_DIRECT=0
 HERMES_NETWORK_ACCESS_PROXY=1
@@ -100,6 +101,19 @@ hermes_resolve_api_key() {
 hermes_resolve_gateway_secret() {
   local configured_secret="${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-${NAS_GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}}"
   export GATEWAY_DEVICE_PROXY_SHARED_SECRET="${configured_secret}"
+}
+
+hermes_write_runtime_env_file() {
+  local state_dir="$1"
+  mkdir -p "${state_dir}"
+  local env_path="${state_dir}/${HERMES_RUNTIME_ENV_FILE}"
+  local tmp
+  tmp="$(mktemp)"
+  {
+    printf 'GATEWAY_DEVICE_PROXY_SHARED_SECRET=%s\n' "${GATEWAY_DEVICE_PROXY_SHARED_SECRET}"
+  } >"${tmp}"
+  install -m 0600 "${tmp}" "${env_path}"
+  rm -f "${tmp}"
 }
 
 hermes_write_nginx_runtime_conf() {
