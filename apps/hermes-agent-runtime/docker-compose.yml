@@ -45,6 +45,8 @@ services:
       - /var/tmp:size=128m,mode=1777
     networks:
       - hermes-runtime
+    extra_hosts:
+      - "nas-host-gateway:host-gateway"
     environment:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: "0.0.0.0"
@@ -56,6 +58,26 @@ services:
       OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
       NAS_HERMES_WORKSPACE_DIR: /workspace
+      HOME: /opt/data
+      GIT_CONFIG_GLOBAL: ${HERMES_GIT_CONFIG_GLOBAL:-/opt/data/gitconfig}
+      HERMES_GITHUB_MIRROR_BASE_URL: ${HERMES_GITHUB_MIRROR_BASE_URL:-}
+      HTTP_PROXY: ${HERMES_HTTP_PROXY:-}
+      HTTPS_PROXY: ${HERMES_HTTPS_PROXY:-}
+      ALL_PROXY: ${HERMES_ALL_PROXY:-}
+      NO_PROXY: ${HERMES_NO_PROXY:-127.0.0.1,localhost,::1,nas-host-gateway,nas-ai-gateway-proxy,hermes-agent-runtime,hermes-api-adapter,hermes-web}
+      http_proxy: ${HERMES_HTTP_PROXY:-}
+      https_proxy: ${HERMES_HTTPS_PROXY:-}
+      all_proxy: ${HERMES_ALL_PROXY:-}
+      no_proxy: ${HERMES_NO_PROXY:-127.0.0.1,localhost,::1,nas-host-gateway,nas-ai-gateway-proxy,hermes-agent-runtime,hermes-api-adapter,hermes-web}
+      PIP_CONFIG_FILE: ${HERMES_PIP_CONFIG_FILE:-/opt/data/pip.conf}
+      PIP_INDEX_URL: ${HERMES_PIP_INDEX_URL:-}
+      UV_INDEX_URL: ${HERMES_UV_INDEX_URL:-}
+      NPM_CONFIG_USERCONFIG: ${HERMES_NPM_CONFIG_USERCONFIG:-/opt/data/npmrc}
+      NPM_CONFIG_REGISTRY: ${HERMES_NPM_REGISTRY_URL:-}
+      CARGO_HOME: ${HERMES_CARGO_HOME:-/opt/data/cargo}
+      GOPROXY: ${HERMES_GO_PROXY_URL:-}
+      GOSUMDB: ${HERMES_GO_SUMDB:-}
+      HF_ENDPOINT: ${HERMES_HF_ENDPOINT_URL:-}
     volumes:
       - type: bind
         source: ${HERMES_AGENT_DATA_HOST:?HERMES_AGENT_DATA_HOST must be resolved from nas-config}
@@ -104,6 +126,31 @@ services:
       OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
       NAS_HERMES_WORKSPACE_DIR: /workspace
+      NAS_SYSTEM_API_BASE_URL: ${NAS_SYSTEM_API_BASE_URL:-http://nas-host-gateway:3000}
+      NAS_HERMES_APP_MANIFEST_PATH: /opt/nas/hermes-app-manifest.json
+      GATEWAY_DEVICE_PROXY_SHARED_SECRET: ${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}
+      HOME: /opt/data
+      GIT_CONFIG_GLOBAL: ${HERMES_GIT_CONFIG_GLOBAL:-/opt/data/gitconfig}
+      HERMES_GITHUB_MIRROR_BASE_URL: ${HERMES_GITHUB_MIRROR_BASE_URL:-}
+      HTTP_PROXY: ${HERMES_HTTP_PROXY:-}
+      HTTPS_PROXY: ${HERMES_HTTPS_PROXY:-}
+      ALL_PROXY: ${HERMES_ALL_PROXY:-}
+      NO_PROXY: ${HERMES_NO_PROXY:-127.0.0.1,localhost,::1,nas-host-gateway,nas-ai-gateway-proxy,hermes-agent-runtime,hermes-api-adapter,hermes-web}
+      http_proxy: ${HERMES_HTTP_PROXY:-}
+      https_proxy: ${HERMES_HTTPS_PROXY:-}
+      all_proxy: ${HERMES_ALL_PROXY:-}
+      no_proxy: ${HERMES_NO_PROXY:-127.0.0.1,localhost,::1,nas-host-gateway,nas-ai-gateway-proxy,hermes-agent-runtime,hermes-api-adapter,hermes-web}
+      PIP_CONFIG_FILE: ${HERMES_PIP_CONFIG_FILE:-/opt/data/pip.conf}
+      PIP_INDEX_URL: ${HERMES_PIP_INDEX_URL:-}
+      UV_INDEX_URL: ${HERMES_UV_INDEX_URL:-}
+      NPM_CONFIG_USERCONFIG: ${HERMES_NPM_CONFIG_USERCONFIG:-/opt/data/npmrc}
+      NPM_CONFIG_REGISTRY: ${HERMES_NPM_REGISTRY_URL:-}
+      CARGO_HOME: ${HERMES_CARGO_HOME:-/opt/data/cargo}
+      GOPROXY: ${HERMES_GO_PROXY_URL:-}
+      GOSUMDB: ${HERMES_GO_SUMDB:-}
+      HF_ENDPOINT: ${HERMES_HF_ENDPOINT_URL:-}
+    extra_hosts:
+      - "nas-host-gateway:host-gateway"
     ports:
       - "127.0.0.1:${HERMES_AGENT_HOST_PORT:-38643}:8642"
     volumes:
@@ -116,6 +163,10 @@ services:
       - type: bind
         source: ./scripts/hermes-api-adapter.py
         target: /opt/nas/hermes-api-adapter.py
+        read_only: true
+      - type: bind
+        source: ./manifests/app-store.json
+        target: /opt/nas/hermes-app-manifest.json
         read_only: true
 
   hermes-web:

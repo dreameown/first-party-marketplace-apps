@@ -17,7 +17,7 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
 
 生产者应用不得把能力硬绑定到某个具体 Agent runtime。应用只声明自己提供的
 `domain`、`catalog`、权限和 endpoint；Hermes 这类消费者 runtime 通过
-`runtimeToolAccess` 声明自己允许的 domain、tool、权限和风险等级。NexusGen 在
+`runtimeToolAccess` 声明自己允许的 capability intent、domain、tool、权限和风险等级。NexusGen 在
 运行时动态匹配，因此先安装 runtime、后安装能力应用也能获得新能力。
 
 ## Manifest 字段
@@ -33,6 +33,7 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
       "description": "Generate an image from a prompt.",
       "category": "media",
       "domain": "generation",
+      "capabilityIntent": "image.generate",
       "version": "1.0.0",
       "enabled": true,
       "tags": ["image", "generation"],
@@ -44,7 +45,7 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
         "outputFileTypes": ["image/png"]
       },
       "tool": {
-        "toolName": "generateImage",
+        "toolName": "myAppGenerateImage",
         "endpoint": {
           "type": "http",
           "path": "/v1/tools/generate-image"
@@ -87,6 +88,12 @@ Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声�
 ### 字段说明
 
 `id` 是应用内稳定能力 ID。升级版本时不能随意改变，否则系统会认为这是新能力。
+
+`capabilityIntent` 是跨应用的能力契约，不是 provider 工具名。LLM 和一方
+runtime 可以选择稳定工具或 intent；系统再把 `image.generate` 解析到当前已安装、
+可用且有权限的 provider，例如 `sensenovaGenerateImage`。生产者应用不得把自己的
+`toolName` 写成系统内置工具名来抢占入口，应该使用应用私有工具名，并声明对应
+`capabilityIntent`。
 
 `domain` 是通用能力域，消费者 runtime 应按 domain 做能力发现策略。当前常用
 值包括 `file`、`media`、`download`、`generation` 等，不要使用应用名或 runtime
@@ -476,6 +483,7 @@ Job 状态使用数字枚举：
   "runtimeToolAccess": {
     "schemaVersion": 1,
     "defaultMode": 1,
+    "allowedIntents": ["image.generate", "image.edit"],
     "allowedDomains": ["generation"],
     "allowedToolNames": [],
     "deniedToolNames": ["executeShellCommand"],
@@ -488,7 +496,7 @@ Job 状态使用数字枚举：
 
 `defaultMode` 使用数字枚举：
 
-- `1`：默认拒绝，只允许 `allowedDomains` 或 `allowedToolNames` 命中的能力。
+- `1`：默认拒绝，只允许 `allowedIntents`、`allowedDomains` 或 `allowedToolNames` 命中的能力。
 - `2`：默认允许，再通过 denied 列表和风险等级裁剪。
 
 推荐暴露规则：

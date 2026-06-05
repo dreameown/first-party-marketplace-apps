@@ -26,6 +26,14 @@ The proxy sidecar mounts `/run/nas` read-only. Raw file-gateway access is not ex
 
 Hermes output artifacts stay in `/workspace` until the user explicitly saves or exports them into their NAS files.
 
+Hermes also installs an app-scoped `nas-capabilities` plugin under its own
+`HERMES_HOME/plugins`. The plugin does not receive the user's access token. For
+each browser turn, `hermes-api-adapter` issues a short-lived bridge id, keeps the
+current browser Cookie or Authorization header in memory, and invokes
+`/api/capabilities/-/runtime-access/agent.hermes-runtime/...` through the NAS
+backend. The backend still evaluates the logged-in user and the app's
+`runtimeToolAccess` policy before any provider runs.
+
 ## Skills
 
 Hermes skills are app-scoped. The manifest declares `skills` and `component.skills`
@@ -40,6 +48,19 @@ states. The default is deny; only listed domains or tool names are exposed by
 the NexusGen mediated tool proxy. The policy is evaluated against the current
 capability registry at runtime, so Hermes does not need to be reinstalled when a
 new producer app such as an image generator is installed later.
+
+Hermes' default config enables a reduced toolset list rather than the broad
+`hermes-cli` toolset:
+
+- `safe`
+- `skills`
+- `todo`
+- `clarify`
+- `nas_capabilities`
+
+This keeps the bundled FAL image provider out of the normal browser path. Image
+requests should call the `nas_generate_image` Hermes tool, which delegates to
+the local NexusGen `image.generate` capability.
 
 Producer apps must not name Hermes directly. They declare `domain`, `catalog`,
 permissions, and endpoint metadata; Hermes declares which domains and risk
@@ -59,6 +80,68 @@ canonical `nousresearch/hermes-agent:latest` image. If it is absent, it pulls
 from the package-declared candidate list in `images/hermes-agent-runtime-images.list`
 and tags the successful candidate back to the canonical image name. It does not
 change the customer's Docker daemon mirror configuration.
+
+## Overseas Network Access
+
+Hermes runs inside isolated containers, so overseas network policy must be
+declared before the runtime starts. The installer reads `/etc/nas/nas.env` and
+supports these app-scoped settings:
+
+- `NAS_HERMES_NETWORK_ACCESS_MODE=0`: direct access only.
+- `NAS_HERMES_NETWORK_ACCESS_MODE=1`: use `NAS_HERMES_OUTBOUND_PROXY_URL` for
+  HTTP, HTTPS, and generic proxy-aware clients.
+- `NAS_HERMES_NETWORK_ACCESS_MODE=2`: use
+  `NAS_HERMES_GITHUB_MIRROR_BASE_URL` as a GitHub Git mirror through a generated
+  `/opt/data/gitconfig`.
+- `NAS_HERMES_NETWORK_ACCESS_MODE=3`: enable both proxy and GitHub mirror.
+
+GitHub mirror source selection:
+
+- `NAS_HERMES_GITHUB_MIRROR_PROFILE=0`: require
+  `NAS_HERMES_GITHUB_MIRROR_BASE_URL` when GitHub mirror mode is enabled.
+- `NAS_HERMES_GITHUB_MIRROR_PROFILE=1`: use the bundled public GitHub proxy
+  preset `https://gh-proxy.com/https://github.com/`.
+
+The public preset is convenient but third-party operated. For production or
+private repositories, prefer your own HTTPS proxy and set
+`NAS_HERMES_GITHUB_MIRROR_BASE_URL` explicitly.
+
+GitHub tree skill installs are handled by the API adapter before invoking the
+Hermes model. The adapter downloads the repository archive through the configured
+GitHub mirror, scans only the requested tree for directories containing
+`SKILL.md`, and enforces bounded downloads: 128 MiB archive size, 256 MiB
+extracted target content, and 4096 files.
+
+`NAS_HERMES_NO_PROXY` can add extra comma-separated direct hosts. The runtime
+always appends NAS internal hosts such as `nas-host-gateway`,
+`nas-ai-gateway-proxy`, `hermes-agent-runtime`, and localhost so internal API
+traffic stays on the local network.
+
+Package manager mirrors are controlled separately:
+
+- `NAS_HERMES_MIRROR_PROFILE=0`: package managers use their upstream defaults.
+- `NAS_HERMES_MIRROR_PROFILE=1`: enable the mainland public mirror profile for
+  pip and uv (`pypi.tuna.tsinghua.edu.cn`), npm (`registry.npmmirror.com`), Go
+  (`goproxy.cn`), Cargo (`rsproxy.cn`), and Hugging Face
+  (`hf-mirror.com`).
+
+Each mirror can be overridden with an app-scoped value:
+`NAS_HERMES_PIP_INDEX_URL`, `NAS_HERMES_UV_INDEX_URL`,
+`NAS_HERMES_NPM_REGISTRY_URL`, `NAS_HERMES_GO_PROXY_URL`,
+`NAS_HERMES_GO_SUMDB`, `NAS_HERMES_CARGO_REGISTRY_URL`,
+`NAS_HERMES_CARGO_GIT_INDEX_URL`, and `NAS_HERMES_HF_ENDPOINT_URL`.
+
+Example for a China mainland deployment with a local proxy and a GitHub mirror:
+
+```bash
+NAS_HERMES_NETWORK_ACCESS_MODE=3
+NAS_HERMES_GITHUB_MIRROR_PROFILE=1
+NAS_HERMES_MIRROR_PROFILE=1
+NAS_HERMES_OUTBOUND_PROXY_URL=http://nas-host-gateway:7890
+```
+
+After changing these values, restart the app with
+`sudo /opt/nas-stack/apps/hermes-agent-runtime/scripts/start-runtime.sh`.
 
 When started, the app writes an edge-proxy fragment to
 `/var/lib/nas/edge-proxy.d/hermes-agent-runtime.json`:

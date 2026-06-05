@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "ai",
   "icon": "sparkles",
-  "version": "20260605.1",
+  "version": "20260605.11",
   "size": "Hermes Agent Docker runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
@@ -26,11 +26,13 @@
     "appRoot": "/opt/nas-stack/apps/hermes-agent-runtime",
     "installScript": "scripts/install-app.sh",
     "continueScript": "scripts/continue-install.sh",
+    "startScript": "scripts/continue-install.sh",
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260605.1.tar.gz",
-    "installerPackageSha256": "41265c33edcd4b7ca6549faaee4328e2eb10daadb45c3b105ad40b17acabd9a7",
-    "installerPackageVersion": "20260605.1",
+    "stopScript": "scripts/stop-runtime.sh",
+    "installerPackageUrl": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260605.11.tar.gz",
+    "installerPackageSha256": "28ccab549a2dd9961dbf4ca6d13c41f51abd91322dcdb14dc9459dc38e23a569",
+    "installerPackageVersion": "20260605.11",
     "installerPackageArchiveType": 1,
     "skills": [
       {
@@ -38,7 +40,7 @@
         "name": "Hermes Official Skill Library",
         "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
         "category": "hermes",
-        "version": "20260605.1",
+        "version": "20260605.11",
         "enabled": true,
         "sourceType": 1,
         "trustLevel": 1,
@@ -73,7 +75,7 @@
       "name": "Hermes Official Skill Library",
       "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
       "category": "hermes",
-      "version": "20260605.1",
+      "version": "20260605.11",
       "enabled": true,
       "sourceType": 1,
       "trustLevel": 1,
@@ -120,10 +122,19 @@
     "fileGatewayAccess": 2,
     "artifactSaveMode": 2,
     "allowedToolNames": [
-      "generateImage"
+      "generateImage",
+      "generateWord",
+      "generatePdf",
+      "generatePpt",
+      "generateExcel"
+    ],
+    "allowedIntents": [
+      "image.generate",
+      "image.edit"
     ],
     "allowedDomains": [
       "generation",
+      "document",
       "file"
     ],
     "deniedToolNames": [

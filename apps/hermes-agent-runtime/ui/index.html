@@ -139,6 +139,15 @@
         color: var(--muted);
         font-size: 12px;
       }
+      .item.action {
+        cursor: pointer;
+      }
+      .item.action:hover {
+        border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+      }
+      .item.active {
+        border-color: var(--accent);
+      }
       form {
         display: grid;
         grid-template-columns: 1fr auto;
@@ -169,9 +178,21 @@
         font-weight: 650;
         cursor: pointer;
       }
+      button.secondary {
+        min-width: auto;
+        border: 1px solid var(--border);
+        color: var(--text);
+        background: var(--panel-2);
+        padding: 8px 12px;
+      }
       button:disabled {
         cursor: not-allowed;
         opacity: .55;
+      }
+      .header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
       }
       @media (max-width: 860px) {
         main { grid-template-columns: 1fr; }
@@ -183,7 +204,10 @@
     <div class="shell">
       <header>
         <h1>Hermes Agent</h1>
-        <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">初始化</span></span>
+        <div class="header-actions">
+          <button class="secondary" id="newSession" type="button">新对话</button>
+          <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">初始化</span></span>
+        </div>
       </header>
       <main>
         <section class="chat">
@@ -195,6 +219,18 @@
           </div>
         </section>
         <aside>
+          <section class="panel">
+            <h2>Context</h2>
+            <div class="rows">
+              <div class="row"><span>Session</span><span class="value" id="sessionValue">-</span></div>
+            </div>
+            <div class="list" id="sessionsList">
+              <div class="item">
+                <h3>加载中</h3>
+                <p>正在读取历史上下文。</p>
+              </div>
+            </div>
+          </section>
           <section class="panel">
             <h2>Runtime</h2>
             <div class="rows">
@@ -234,16 +270,50 @@
       const form = document.getElementById('form');
       const promptInput = document.getElementById('prompt');
       const sendButton = document.getElementById('send');
+      const newSessionButton = document.getElementById('newSession');
       const statusText = document.getElementById('statusText');
       const statusDot = document.getElementById('statusDot');
       const healthValue = document.getElementById('healthValue');
       const modelValue = document.getElementById('modelValue');
+      const sessionValue = document.getElementById('sessionValue');
+      const sessionsList = document.getElementById('sessionsList');
       const toolsList = document.getElementById('toolsList');
       const skillsList = document.getElementById('skillsList');
       const history = [];
+      const ownerId = loadOwnerId();
+      let sessionId = createSessionId();
+
+      function loadOwnerId() {
+        const key = 'nas.hermes.ownerId';
+        const existing = window.localStorage.getItem(key);
+        if (existing) return existing;
+        const seed = createSessionId();
+        const next = seed.startsWith('web_') ? `owner_${seed.slice(4)}` : `owner_${seed}`;
+        window.localStorage.setItem(key, next);
+        return next;
+      }
+
+      function createSessionId() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+          return `web_${window.crypto.randomUUID()}`;
+        }
+        return `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+      }
 
       function endpoint(path) {
-        return new URL(path.replace(/^\/+/, ''), window.location.href);
+        let normalizedPath = path;
+        while (normalizedPath.startsWith('/')) {
+          normalizedPath = normalizedPath.slice(1);
+        }
+        return new URL(normalizedPath, window.location.href);
+      }
+
+      function endpointWithQuery(path, params) {
+        const url = endpoint(path);
+        for (const [key, value] of Object.entries(params || {})) {
+          url.searchParams.set(key, value);
+        }
+        return url;
       }
 
       function setState(state) {
@@ -258,7 +328,9 @@
         if (state === RuntimeState.Ready) statusDot.classList.add('ok');
         if (state === RuntimeState.Busy) statusDot.classList.add('busy');
         if (state === RuntimeState.Error) statusDot.classList.add('error');
+        sessionValue.textContent = sessionId;
         sendButton.disabled = state === RuntimeState.Busy;
+        newSessionButton.disabled = state === RuntimeState.Busy;
         promptInput.disabled = state === RuntimeState.Busy;
       }
 
@@ -295,6 +367,67 @@
           node.appendChild(desc);
           target.appendChild(node);
         }
+      }
+
+      function renderSessionList(items) {
+        sessionsList.innerHTML = '';
+        if (!items.length) {
+          const empty = document.createElement('div');
+          empty.className = 'item';
+          empty.innerHTML = '<h3>暂无历史</h3><p>发送第一条消息后会保存当前上下文。</p>';
+          sessionsList.appendChild(empty);
+          return;
+        }
+        for (const item of items) {
+          const node = document.createElement('button');
+          node.type = 'button';
+          node.className = `item action ${item.id === sessionId ? 'active' : ''}`.trim();
+          node.style.width = '100%';
+          node.style.textAlign = 'left';
+          node.style.color = 'var(--text)';
+          node.style.background = 'color-mix(in srgb, var(--panel-2) 55%, transparent)';
+          const title = document.createElement('h3');
+          title.textContent = item.title || item.id;
+          const desc = document.createElement('p');
+          const updated = item.updated_at ? new Date(item.updated_at * 1000).toLocaleString() : '-';
+          desc.textContent = `${updated} · ${item.message_count || 0} messages`;
+          node.appendChild(title);
+          node.appendChild(desc);
+          node.addEventListener('click', () => {
+            void loadSession(item.id);
+          });
+          sessionsList.appendChild(node);
+        }
+      }
+
+      async function refreshSessions() {
+        try {
+          const response = await fetch(endpointWithQuery('v1/sessions', { owner_id: ownerId }));
+          const payload = response.ok ? await response.json() : {};
+          renderSessionList(Array.isArray(payload.data) ? payload.data : []);
+        } catch {
+          renderSessionList([]);
+        }
+      }
+
+      async function loadSession(nextSessionId) {
+        const response = await fetch(endpointWithQuery(`v1/sessions/${encodeURIComponent(nextSessionId)}`, { owner_id: ownerId }));
+        const payload = response.ok ? await response.json() : null;
+        if (!payload || !Array.isArray(payload.messages)) return;
+        sessionId = String(payload.id || nextSessionId);
+        history.length = 0;
+        messages.innerHTML = '';
+        for (const message of payload.messages) {
+          const role = String(message.role || 'user');
+          const content = String(message.content || '');
+          history.push({ role, content });
+          append(role, content, role === 'user' ? 'user' : '');
+        }
+        if (history.length === 0) {
+          append('system', '已加载空上下文。');
+        }
+        setState(RuntimeState.Ready);
+        await refreshSessions();
       }
 
       async function refreshRuntimeInfo() {
@@ -360,6 +493,8 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               model: modelValue.textContent || 'hermes-agent',
+              owner_id: ownerId,
+              session_id: sessionId,
               stream: false,
               messages: history,
             }),
@@ -370,7 +505,9 @@
           const content = payload.choices?.[0]?.message?.content || payload.output_text || payload.content || '';
           assistant.appendChild(document.createTextNode(String(content || '已完成。')));
           history.push({ role: 'assistant', content: String(content || '') });
+          if (payload.hermes_session_id) sessionId = String(payload.hermes_session_id);
           setState(RuntimeState.Ready);
+          void refreshSessions();
         } catch (error) {
           assistant.classList.add('error');
           assistant.appendChild(document.createTextNode(error?.message || String(error)));
@@ -386,7 +523,21 @@
         void send(prompt);
       });
 
+      newSessionButton.addEventListener('click', () => {
+        history.length = 0;
+        sessionId = createSessionId();
+        messages.innerHTML = '';
+        append(
+          'system',
+          '已创建新对话。Hermes 会从新的上下文开始处理后续消息。'
+        );
+        setState(RuntimeState.Ready);
+        void refreshSessions();
+        promptInput.focus();
+      });
+
       void refreshRuntimeInfo();
+      void refreshSessions();
     </script>
   </body>
 </html>

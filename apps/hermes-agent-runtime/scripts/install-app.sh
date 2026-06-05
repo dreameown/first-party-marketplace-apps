@@ -80,6 +80,7 @@ if [[ "${METADATA_ONLY}" -eq 1 ]]; then
     manifests
     images
     proxy.Dockerfile
+    plugins
     scripts
     skills
     ui
@@ -100,9 +101,9 @@ fi
 
 if [[ "${existing_version}" == "${HERMES_PACKAGE_VERSION}" && -f "${INSTALL_ROOT}/docker-compose.yml" ]]; then
   hermes_log "same version already installed: ${HERMES_PACKAGE_VERSION}"
-  hermes_write_state "${STATE_DIR}" 3 0 6 70 0 "${INSTALL_ROOT}"
+  hermes_write_state "${STATE_DIR}" 2 0 8 100 0 "${INSTALL_ROOT}"
   if [[ "${START_AFTER_INSTALL}" -eq 1 ]]; then
-    HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh"
+    HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh" --no-start
   fi
   exit 0
 fi
@@ -125,6 +126,6 @@ if [[ "${START_AFTER_INSTALL}" -eq 0 ]]; then
 fi
 
 hermes_write_state "${STATE_DIR}" 1 0 4 60 0 "${INSTALL_ROOT}"
-HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh"
-hermes_write_state "${STATE_DIR}" 3 0 6 70 0 "${INSTALL_ROOT}"
-hermes_log "installed"
+HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh" --no-start
+hermes_write_state "${STATE_DIR}" 2 0 8 100 0 "${INSTALL_ROOT}"
+hermes_log "installed and staged"

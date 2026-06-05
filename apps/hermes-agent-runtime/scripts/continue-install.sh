@@ -28,12 +28,9 @@ hermes_resolve_runtime_env
 STATE_DIR="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
 PREPARE_LOG="${STATE_DIR}/prepare-runtime.log"
 mkdir -p "${STATE_DIR}"
-hermes_write_state "${STATE_DIR}" 3 0 6 70 0 "${ROOT}"
+hermes_write_state "${STATE_DIR}" 1 0 7 75 0 "${ROOT}"
 
-if pgrep -f "${ROOT}/scripts/prepare-runtime.sh" >/dev/null 2>&1; then
-  hermes_log "runtime preparation already running"
-  exit 0
-fi
-
-hermes_log "start runtime preparation in background"
-nohup "${ROOT}/scripts/prepare-runtime.sh" >>"${PREPARE_LOG}" 2>&1 &
+hermes_log "start runtime"
+"${ROOT}/scripts/start-runtime.sh" >>"${PREPARE_LOG}" 2>&1
+hermes_write_state "${STATE_DIR}" 5 0 8 100 0 "${ROOT}"
+hermes_log "runtime started"

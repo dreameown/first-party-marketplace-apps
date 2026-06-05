@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260605.1"
+HERMES_PACKAGE_VERSION="20260605.12"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -20,6 +20,26 @@ HERMES_EDGE_PROXY_CONFIG_DIR="/var/lib/nas/edge-proxy.d"
 HERMES_EDGE_PROXY_FRAGMENT="hermes-agent-runtime.json"
 HERMES_API_KEY_FILE="api-server-key"
 HERMES_NGINX_RUNTIME_CONF="nginx-runtime.conf"
+HERMES_NETWORK_ACCESS_DIRECT=0
+HERMES_NETWORK_ACCESS_PROXY=1
+HERMES_NETWORK_ACCESS_GITHUB_MIRROR=2
+HERMES_NETWORK_ACCESS_PROXY_AND_GITHUB_MIRROR=3
+HERMES_DEFAULT_NETWORK_ACCESS_MODE="${HERMES_NETWORK_ACCESS_DIRECT}"
+HERMES_DEFAULT_NO_PROXY="127.0.0.1,localhost,::1,nas-host-gateway,nas-ai-gateway-proxy,hermes-agent-runtime,hermes-api-adapter,hermes-web"
+HERMES_GITHUB_MIRROR_PROFILE_OFF=0
+HERMES_GITHUB_MIRROR_PROFILE_PUBLIC_PROXY=1
+HERMES_DEFAULT_GITHUB_MIRROR_PROFILE="${HERMES_GITHUB_MIRROR_PROFILE_OFF}"
+HERMES_PUBLIC_GITHUB_MIRROR_BASE_URL="https://gh-proxy.com/https://github.com/"
+HERMES_MIRROR_PROFILE_OFF=0
+HERMES_MIRROR_PROFILE_MAINLAND_PUBLIC=1
+HERMES_DEFAULT_MIRROR_PROFILE="${HERMES_MIRROR_PROFILE_OFF}"
+HERMES_MAINLAND_PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+HERMES_MAINLAND_NPM_REGISTRY_URL="https://registry.npmmirror.com/"
+HERMES_MAINLAND_GO_PROXY_URL="https://goproxy.cn,direct"
+HERMES_MAINLAND_GO_SUMDB="sum.golang.google.cn"
+HERMES_MAINLAND_CARGO_REGISTRY_URL="sparse+https://rsproxy.cn/index/"
+HERMES_MAINLAND_CARGO_GIT_INDEX_URL="https://rsproxy.cn/crates.io-index"
+HERMES_MAINLAND_HF_ENDPOINT_URL="https://hf-mirror.com"
 
 hermes_log() { echo "[hermes-agent-runtime] $*"; }
 hermes_warn() { echo "[hermes-agent-runtime][warn] $*" >&2; }
@@ -77,6 +97,11 @@ hermes_resolve_api_key() {
   export HERMES_AGENT_API_KEY="${existing_key}"
 }
 
+hermes_resolve_gateway_secret() {
+  local configured_secret="${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-${NAS_GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}}"
+  export GATEWAY_DEVICE_PROXY_SHARED_SECRET="${configured_secret}"
+}
+
 hermes_write_nginx_runtime_conf() {
   local state_dir="$1"
   local conf_path="${state_dir}/${HERMES_NGINX_RUNTIME_CONF}"
@@ -106,6 +131,270 @@ print(json.dumps(sys.argv[1], ensure_ascii=False))
 PY
 }
 
+hermes_validate_url_scalar() {
+  local name="$1"
+  local value="$2"
+  case "${value}" in
+    *$'\n'*|*$'\r'*)
+      hermes_die "${name} contains a newline"
+      ;;
+    http://*|https://*)
+      ;;
+    *)
+      hermes_die "${name} must start with http:// or https://"
+      ;;
+  esac
+}
+
+hermes_validate_plain_scalar() {
+  local name="$1"
+  local value="$2"
+  case "${value}" in
+    *$'\n'*|*$'\r'*)
+      hermes_die "${name} contains a newline"
+      ;;
+  esac
+}
+
+hermes_network_mode_has() {
+  local flag="$1"
+  (( (HERMES_NETWORK_ACCESS_MODE & flag) == flag ))
+}
+
+hermes_validate_go_proxy() {
+  local value="$1"
+  local item
+  IFS=',' read -ra items <<<"${value}"
+  for item in "${items[@]}"; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    case "${item}" in
+      direct|off|http://*|https://*)
+        ;;
+      *)
+        hermes_die "HERMES_GO_PROXY_URL contains an invalid GOPROXY entry"
+        ;;
+    esac
+  done
+}
+
+hermes_append_csv_unique() {
+  local base="$1"
+  local addition="$2"
+  python3 - "$base" "$addition" <<'PY'
+import sys
+
+items = []
+seen = set()
+for chunk in sys.argv[1:]:
+    for raw in chunk.split(","):
+        item = raw.strip()
+        if item and item not in seen:
+            seen.add(item)
+            items.append(item)
+print(",".join(items))
+PY
+}
+
+hermes_normalize_url_prefix() {
+  local value="$1"
+  value="${value%/}"
+  printf '%s/\n' "${value}"
+}
+
+hermes_write_git_network_config() {
+  local config_path="${HERMES_AGENT_DATA_HOST}/gitconfig"
+  mkdir -p "${HERMES_AGENT_DATA_HOST}"
+  rm -f "${config_path}"
+  export HERMES_GIT_CONFIG_GLOBAL="/opt/data/gitconfig"
+  if [[ -z "${HERMES_GITHUB_MIRROR_BASE_URL}" ]]; then
+    return 0
+  fi
+
+  local mirror_prefix
+  mirror_prefix="$(hermes_normalize_url_prefix "${HERMES_GITHUB_MIRROR_BASE_URL}")"
+  local tmp
+  tmp="$(mktemp)"
+  cat >"${tmp}" <<GITCONFIG
+[url "${mirror_prefix}"]
+	insteadOf = https://github.com/
+	insteadOf = git@github.com:
+GITCONFIG
+  install -m 0644 "${tmp}" "${config_path}"
+  rm -f "${tmp}"
+}
+
+hermes_write_package_mirror_configs() {
+  mkdir -p "${HERMES_AGENT_DATA_HOST}"
+  export HERMES_PIP_CONFIG_FILE="/opt/data/pip.conf"
+  export HERMES_NPM_CONFIG_USERCONFIG="/opt/data/npmrc"
+  export HERMES_CARGO_HOME="/opt/data/cargo"
+
+  local pip_config_path="${HERMES_AGENT_DATA_HOST}/pip.conf"
+  rm -f "${pip_config_path}"
+  if [[ -n "${HERMES_PIP_INDEX_URL}" ]]; then
+    local pip_tmp
+    pip_tmp="$(mktemp)"
+    cat >"${pip_tmp}" <<PIPCONF
+[global]
+index-url = ${HERMES_PIP_INDEX_URL}
+PIPCONF
+    install -m 0644 "${pip_tmp}" "${pip_config_path}"
+    rm -f "${pip_tmp}"
+  fi
+
+  local npm_config_path="${HERMES_AGENT_DATA_HOST}/npmrc"
+  rm -f "${npm_config_path}"
+  if [[ -n "${HERMES_NPM_REGISTRY_URL}" ]]; then
+    local npm_tmp
+    npm_tmp="$(mktemp)"
+    cat >"${npm_tmp}" <<NPMRC
+registry=${HERMES_NPM_REGISTRY_URL}
+NPMRC
+    install -m 0644 "${npm_tmp}" "${npm_config_path}"
+    rm -f "${npm_tmp}"
+  fi
+
+  local cargo_config_dir="${HERMES_AGENT_DATA_HOST}/cargo"
+  local cargo_config_path="${cargo_config_dir}/config.toml"
+  rm -f "${cargo_config_path}"
+  if [[ -n "${HERMES_CARGO_REGISTRY_URL}" || -n "${HERMES_CARGO_GIT_INDEX_URL}" ]]; then
+    mkdir -p "${cargo_config_dir}"
+    local cargo_tmp
+    cargo_tmp="$(mktemp)"
+    cat >"${cargo_tmp}" <<CARGOCONF
+[source.crates-io]
+replace-with = "hermes-mainland"
+
+[source.hermes-mainland]
+registry = "${HERMES_CARGO_REGISTRY_URL}"
+
+[registries.hermes-mainland]
+index = "${HERMES_CARGO_GIT_INDEX_URL}"
+CARGOCONF
+    install -m 0644 "${cargo_tmp}" "${cargo_config_path}"
+    rm -f "${cargo_tmp}"
+  fi
+}
+
+hermes_resolve_mirror_env() {
+  HERMES_MIRROR_PROFILE="${HERMES_MIRROR_PROFILE:-${NAS_HERMES_MIRROR_PROFILE:-${HERMES_DEFAULT_MIRROR_PROFILE}}}"
+  case "${HERMES_MIRROR_PROFILE}" in
+    "${HERMES_MIRROR_PROFILE_OFF}"|"${HERMES_MIRROR_PROFILE_MAINLAND_PUBLIC}")
+      ;;
+    *)
+      hermes_die "HERMES_MIRROR_PROFILE must be 0 or 1"
+      ;;
+  esac
+  export HERMES_MIRROR_PROFILE
+
+  local default_pip_index_url=""
+  local default_npm_registry_url=""
+  local default_go_proxy_url=""
+  local default_go_sumdb=""
+  local default_cargo_registry_url=""
+  local default_cargo_git_index_url=""
+  local default_hf_endpoint_url=""
+
+  if [[ "${HERMES_MIRROR_PROFILE}" == "${HERMES_MIRROR_PROFILE_MAINLAND_PUBLIC}" ]]; then
+    default_pip_index_url="${HERMES_MAINLAND_PIP_INDEX_URL}"
+    default_npm_registry_url="${HERMES_MAINLAND_NPM_REGISTRY_URL}"
+    default_go_proxy_url="${HERMES_MAINLAND_GO_PROXY_URL}"
+    default_go_sumdb="${HERMES_MAINLAND_GO_SUMDB}"
+    default_cargo_registry_url="${HERMES_MAINLAND_CARGO_REGISTRY_URL}"
+    default_cargo_git_index_url="${HERMES_MAINLAND_CARGO_GIT_INDEX_URL}"
+    default_hf_endpoint_url="${HERMES_MAINLAND_HF_ENDPOINT_URL}"
+  fi
+
+  HERMES_PIP_INDEX_URL="${HERMES_PIP_INDEX_URL:-${NAS_HERMES_PIP_INDEX_URL:-${default_pip_index_url}}}"
+  HERMES_UV_INDEX_URL="${HERMES_UV_INDEX_URL:-${NAS_HERMES_UV_INDEX_URL:-${HERMES_PIP_INDEX_URL}}}"
+  HERMES_NPM_REGISTRY_URL="${HERMES_NPM_REGISTRY_URL:-${NAS_HERMES_NPM_REGISTRY_URL:-${default_npm_registry_url}}}"
+  HERMES_GO_PROXY_URL="${HERMES_GO_PROXY_URL:-${NAS_HERMES_GO_PROXY_URL:-${default_go_proxy_url}}}"
+  HERMES_GO_SUMDB="${HERMES_GO_SUMDB:-${NAS_HERMES_GO_SUMDB:-${default_go_sumdb}}}"
+  HERMES_CARGO_REGISTRY_URL="${HERMES_CARGO_REGISTRY_URL:-${NAS_HERMES_CARGO_REGISTRY_URL:-${default_cargo_registry_url}}}"
+  HERMES_CARGO_GIT_INDEX_URL="${HERMES_CARGO_GIT_INDEX_URL:-${NAS_HERMES_CARGO_GIT_INDEX_URL:-${default_cargo_git_index_url}}}"
+  HERMES_HF_ENDPOINT_URL="${HERMES_HF_ENDPOINT_URL:-${NAS_HERMES_HF_ENDPOINT_URL:-${default_hf_endpoint_url}}}"
+
+  [[ -z "${HERMES_PIP_INDEX_URL}" ]] || hermes_validate_url_scalar "HERMES_PIP_INDEX_URL" "${HERMES_PIP_INDEX_URL}"
+  [[ -z "${HERMES_UV_INDEX_URL}" ]] || hermes_validate_url_scalar "HERMES_UV_INDEX_URL" "${HERMES_UV_INDEX_URL}"
+  [[ -z "${HERMES_NPM_REGISTRY_URL}" ]] || hermes_validate_url_scalar "HERMES_NPM_REGISTRY_URL" "${HERMES_NPM_REGISTRY_URL}"
+  [[ -z "${HERMES_GO_PROXY_URL}" ]] || hermes_validate_go_proxy "${HERMES_GO_PROXY_URL}"
+  [[ -z "${HERMES_GO_SUMDB}" ]] || hermes_validate_plain_scalar "HERMES_GO_SUMDB" "${HERMES_GO_SUMDB}"
+  if [[ -n "${HERMES_CARGO_REGISTRY_URL}" && -z "${HERMES_CARGO_GIT_INDEX_URL}" ]]; then
+    hermes_die "HERMES_CARGO_GIT_INDEX_URL is required when HERMES_CARGO_REGISTRY_URL is set"
+  fi
+  if [[ -z "${HERMES_CARGO_REGISTRY_URL}" && -n "${HERMES_CARGO_GIT_INDEX_URL}" ]]; then
+    hermes_die "HERMES_CARGO_REGISTRY_URL is required when HERMES_CARGO_GIT_INDEX_URL is set"
+  fi
+  [[ -z "${HERMES_CARGO_REGISTRY_URL}" ]] || hermes_validate_url_scalar "HERMES_CARGO_REGISTRY_URL" "${HERMES_CARGO_REGISTRY_URL#sparse+}"
+  [[ -z "${HERMES_CARGO_GIT_INDEX_URL}" ]] || hermes_validate_url_scalar "HERMES_CARGO_GIT_INDEX_URL" "${HERMES_CARGO_GIT_INDEX_URL}"
+  [[ -z "${HERMES_HF_ENDPOINT_URL}" ]] || hermes_validate_url_scalar "HERMES_HF_ENDPOINT_URL" "${HERMES_HF_ENDPOINT_URL}"
+
+  export HERMES_PIP_INDEX_URL
+  export HERMES_UV_INDEX_URL
+  export HERMES_NPM_REGISTRY_URL
+  export HERMES_GO_PROXY_URL
+  export HERMES_GO_SUMDB
+  export HERMES_CARGO_REGISTRY_URL
+  export HERMES_CARGO_GIT_INDEX_URL
+  export HERMES_HF_ENDPOINT_URL
+  hermes_write_package_mirror_configs
+}
+
+hermes_resolve_network_env() {
+  HERMES_NETWORK_ACCESS_MODE="${HERMES_NETWORK_ACCESS_MODE:-${NAS_HERMES_NETWORK_ACCESS_MODE:-${HERMES_DEFAULT_NETWORK_ACCESS_MODE}}}"
+  case "${HERMES_NETWORK_ACCESS_MODE}" in
+    "${HERMES_NETWORK_ACCESS_DIRECT}"|"${HERMES_NETWORK_ACCESS_PROXY}"|"${HERMES_NETWORK_ACCESS_GITHUB_MIRROR}"|"${HERMES_NETWORK_ACCESS_PROXY_AND_GITHUB_MIRROR}")
+      ;;
+    *)
+      hermes_die "HERMES_NETWORK_ACCESS_MODE must be 0, 1, 2, or 3"
+      ;;
+  esac
+  export HERMES_NETWORK_ACCESS_MODE
+
+  HERMES_OUTBOUND_PROXY_URL="${HERMES_OUTBOUND_PROXY_URL:-${NAS_HERMES_OUTBOUND_PROXY_URL:-}}"
+  HERMES_GITHUB_MIRROR_PROFILE="${HERMES_GITHUB_MIRROR_PROFILE:-${NAS_HERMES_GITHUB_MIRROR_PROFILE:-${HERMES_DEFAULT_GITHUB_MIRROR_PROFILE}}}"
+  case "${HERMES_GITHUB_MIRROR_PROFILE}" in
+    "${HERMES_GITHUB_MIRROR_PROFILE_OFF}"|"${HERMES_GITHUB_MIRROR_PROFILE_PUBLIC_PROXY}")
+      ;;
+    *)
+      hermes_die "HERMES_GITHUB_MIRROR_PROFILE must be 0 or 1"
+      ;;
+  esac
+  export HERMES_GITHUB_MIRROR_PROFILE
+
+  HERMES_GITHUB_MIRROR_BASE_URL="${HERMES_GITHUB_MIRROR_BASE_URL:-${NAS_HERMES_GITHUB_MIRROR_BASE_URL:-}}"
+  if [[ -z "${HERMES_GITHUB_MIRROR_BASE_URL}" && "${HERMES_GITHUB_MIRROR_PROFILE}" == "${HERMES_GITHUB_MIRROR_PROFILE_PUBLIC_PROXY}" ]]; then
+    HERMES_GITHUB_MIRROR_BASE_URL="${HERMES_PUBLIC_GITHUB_MIRROR_BASE_URL}"
+  fi
+  HERMES_NO_PROXY="${HERMES_NO_PROXY:-${NAS_HERMES_NO_PROXY:-${NO_PROXY:-${no_proxy:-}}}}"
+  HERMES_NO_PROXY="$(hermes_append_csv_unique "${HERMES_NO_PROXY}" "${HERMES_DEFAULT_NO_PROXY}")"
+
+  if hermes_network_mode_has "${HERMES_NETWORK_ACCESS_PROXY}"; then
+    [[ -n "${HERMES_OUTBOUND_PROXY_URL}" ]] || hermes_die "HERMES_OUTBOUND_PROXY_URL is required when HERMES_NETWORK_ACCESS_MODE enables proxy access"
+    hermes_validate_url_scalar "HERMES_OUTBOUND_PROXY_URL" "${HERMES_OUTBOUND_PROXY_URL}"
+    export HERMES_HTTP_PROXY="${HERMES_OUTBOUND_PROXY_URL}"
+    export HERMES_HTTPS_PROXY="${HERMES_OUTBOUND_PROXY_URL}"
+    export HERMES_ALL_PROXY="${HERMES_OUTBOUND_PROXY_URL}"
+  else
+    export HERMES_HTTP_PROXY=""
+    export HERMES_HTTPS_PROXY=""
+    export HERMES_ALL_PROXY=""
+  fi
+
+  if hermes_network_mode_has "${HERMES_NETWORK_ACCESS_GITHUB_MIRROR}"; then
+    [[ -n "${HERMES_GITHUB_MIRROR_BASE_URL}" ]] || hermes_die "HERMES_GITHUB_MIRROR_BASE_URL is required when HERMES_NETWORK_ACCESS_MODE enables GitHub mirror access"
+    hermes_validate_url_scalar "HERMES_GITHUB_MIRROR_BASE_URL" "${HERMES_GITHUB_MIRROR_BASE_URL}"
+  else
+    HERMES_GITHUB_MIRROR_BASE_URL=""
+  fi
+
+  export HERMES_GITHUB_MIRROR_BASE_URL
+  export HERMES_NO_PROXY
+  hermes_write_git_network_config
+  hermes_resolve_mirror_env
+}
+
 hermes_write_model_config() {
   mkdir -p "${HERMES_AGENT_DATA_HOST}"
   local config_path="${HERMES_AGENT_DATA_HOST}/config.yaml"
@@ -117,13 +406,42 @@ model:
   provider: $(hermes_yaml_string "${HERMES_INFERENCE_PROVIDER}")
   base_url: $(hermes_yaml_string "${HERMES_OPENAI_BASE_URL}")
   api_mode: chat_completions
+image_gen:
+  provider: nexusgen
+  model: nexusgen-image-generate
 providers: {}
 fallback_providers: []
 toolsets:
-- hermes-cli
+- safe
+- skills
+- todo
+- clarify
+- image_gen
+- nas_capabilities
+plugins:
+  enabled:
+  - image_gen/nexusgen
+  - nas-capabilities
 YAML
   install -m 0644 "${tmp}" "${config_path}"
   rm -f "${tmp}"
+}
+
+hermes_sync_bundled_plugins() {
+  local root="${ROOT:-}"
+  [[ -n "${root}" ]] || return
+  local source_plugins="${root}/plugins"
+  local target_plugins="${HERMES_AGENT_DATA_HOST}/plugins"
+  [[ -d "${source_plugins}" ]] || return
+  mkdir -p "${target_plugins}"
+  local plugin_name
+  for plugin_name in "${source_plugins}"/*; do
+    [[ -d "${plugin_name}" ]] || continue
+    local name
+    name="$(basename "${plugin_name}")"
+    rm -rf "${target_plugins:?}/${name}"
+    cp -R "${plugin_name}" "${target_plugins}/${name}"
+  done
 }
 
 hermes_resolve_runtime_env() {
@@ -148,10 +466,13 @@ hermes_resolve_runtime_env() {
   export HERMES_OPENAI_BASE_URL="${HERMES_OPENAI_BASE_URL:-${NAS_HERMES_UPSTREAM_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}}"
   export HERMES_OPENAI_API_BASE_URL="${HERMES_OPENAI_API_BASE_URL:-${HERMES_OPENAI_BASE_URL}}"
   export HERMES_OPENAI_API_KEY="${HERMES_OPENAI_API_KEY:-${NAS_HERMES_UPSTREAM_OPENAI_API_KEY:-${HERMES_DEFAULT_OPENAI_API_KEY}}}"
+  hermes_resolve_gateway_secret
   export HERMES_AGENT_DATA_HOST="${HERMES_AGENT_DATA_HOST:-${workspace_root}/agent/hermes-runtime}"
   export HERMES_AGENT_WORKSPACE_HOST="${HERMES_AGENT_WORKSPACE_HOST:-${HERMES_AGENT_DATA_HOST}/workspace}"
   export NAS_RUN_HOST="${NAS_RUN_HOST:-${NAS_RUN_DIR:-/run/nas}}"
+  hermes_resolve_network_env
   hermes_write_model_config
+  hermes_sync_bundled_plugins
 }
 
 hermes_edge_proxy_fragment_path() {
