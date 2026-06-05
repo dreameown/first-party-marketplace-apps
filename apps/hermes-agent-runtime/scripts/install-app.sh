@@ -78,6 +78,7 @@ if [[ "${METADATA_ONLY}" -eq 1 ]]; then
     README.md
     docker-compose.yml
     manifests
+    images
     proxy.Dockerfile
     scripts
     skills

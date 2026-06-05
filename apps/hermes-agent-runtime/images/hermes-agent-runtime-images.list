@@ -1,0 +1,4 @@
+docker.1panel.live/nousresearch/hermes-agent:latest
+docker.1ms.run/nousresearch/hermes-agent:latest
+docker.m.daocloud.io/nousresearch/hermes-agent:latest
+nousresearch/hermes-agent:latest

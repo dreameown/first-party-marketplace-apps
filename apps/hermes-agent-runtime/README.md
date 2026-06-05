@@ -54,6 +54,23 @@ sudo /opt/nas-stack/app-installers/hermes-agent-runtime/scripts/install-app.sh
 
 The installer is idempotent. If the same package version is already installed, it keeps the current app root and only ensures the systemd service is present.
 
+Runtime image download is app-scoped. The installer first checks for the
+canonical `nousresearch/hermes-agent:latest` image. If it is absent, it pulls
+from the package-declared candidate list in `images/hermes-agent-runtime-images.list`
+and tags the successful candidate back to the canonical image name. It does not
+change the customer's Docker daemon mirror configuration.
+
+When started, the app writes an edge-proxy fragment to
+`/var/lib/nas/edge-proxy.d/hermes-agent-runtime.json`:
+
+- `agent.hermes-runtime -> 127.0.0.1:${HERMES_WEB_HOST_PORT}`
+- `hermes-agent-runtime -> 127.0.0.1:${HERMES_WEB_HOST_PORT}`
+- `hermes-agent -> 127.0.0.1:${HERMES_WEB_HOST_PORT}`
+
+The fragment is removed when the runtime is stopped or uninstalled. Edge-proxy
+reloads fragments periodically, so callers can route through edge-proxy by
+setting `x-nas-service: agent.hermes-runtime`.
+
 ## Package
 
 ```bash

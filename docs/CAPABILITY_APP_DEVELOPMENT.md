@@ -271,6 +271,127 @@ Unix HTTP transport 的请求体直接是调用参数：
 
 错误码应使用数字或稳定枚举，不要让调用方依赖自然语言错误文本判断状态。
 
+## Edge Proxy 入口协议
+
+有网页入口、HTTP 控制台、dashboard 或 iframe 嵌入页面的 Marketplace 应用，必须显式声明并注册 edge-proxy 路由。不要假设应用只要暴露宿主端口，云端入口、App 模式或 iframe 就能自动访问到它。
+
+默认嵌入入口是同源 basePath：
+
+```text
+/apps/<app-id>/
+```
+
+edge-proxy 根据 `/apps/<app-id>/` 解析目标应用，并在转发给上游时剥离该前缀：
+
+```text
+/apps/agent.hermes-runtime/              -> upstream /
+/apps/agent.hermes-runtime/v1/status     -> upstream /v1/status
+```
+
+这条链路不依赖 Service Worker，因此适用于 LAN HTTP IP 访问。Service Worker 只能作为 HTTPS 或 localhost 下的 header 注入增强，不得作为 Marketplace Web 应用嵌入的基础路由能力。
+
+edge-proxy 当前支持两种上游发现方式：
+
+- 静态上游：`nas_nexusgen_edge.service_upstreams` 和 `/var/lib/nas/edge-proxy.d/*.json` 片段。
+- 动态容器索引：Docker container labels，包括 `com.nexusgen.store.app_id`、`com.nexusgen.store.user_id`、`com.nexusgen.store.web_port`。
+
+由 NexusGen Store 后端直接创建的普通 Docker 应用可以使用动态容器索引。使用自带安装器、`docker compose` 或 systemd 管理的应用不会自动获得这些 labels，必须在启动时写入 edge-proxy 片段。
+
+### 路由片段
+
+本地安装器应用启动时应写入：
+
+```text
+/var/lib/nas/edge-proxy.d/<app-id>.json
+```
+
+示例：
+
+```json
+{
+  "service_upstreams": {
+    "agent.hermes-runtime": {
+      "host": "127.0.0.1",
+      "port": 38645
+    },
+    "hermes-agent-runtime": {
+      "host": "127.0.0.1",
+      "port": 38645
+    }
+  }
+}
+```
+
+片段规则：
+
+- 文件名必须稳定，建议使用 `<app-id>.json`。
+- `service_upstreams` 的 key 必须使用稳定服务名，不要使用容器 ID、临时端口名或自然语言标题。
+- `host` 和 `port` 指向应用在宿主可访问的本地入口。若应用只绑定 `127.0.0.1`，edge-proxy 仍可转发。
+- 启动脚本写入片段，停止脚本和卸载脚本删除片段。
+- 更新脚本替换运行时代码后，必须重新安装或重写片段。
+- edge-proxy 默认周期扫描 `/var/lib/nas/edge-proxy.d`，应用不应要求重启 edge-proxy。
+
+### 调用方式
+
+调用方通过 edge-proxy 访问指定应用时，推荐使用同源 basePath：
+
+```http
+GET /apps/agent.hermes-runtime/
+```
+
+edge-proxy 会按路径中的 app id 解析上游，然后剥离 `/apps/agent.hermes-runtime` 前缀转发。应用页面内资源和 API 应支持非根路径部署，优先使用相对路径或运行时 base path：
+
+```html
+<script src="./assets/app.js"></script>
+```
+
+```js
+fetch(new URL('api/status', window.location.href))
+```
+
+不要在 basePath-compatible 应用里写死站点根路径：
+
+```html
+<script src="/assets/app.js"></script>
+```
+
+```js
+fetch('/api/status')
+```
+
+HTTP API 调试或非 iframe 请求也可以带服务标识 header：
+
+```http
+GET /
+x-nas-service: agent.hermes-runtime
+```
+
+edge-proxy 会按 `x-nas-service` 解析上游，然后转发到对应 `service_upstreams`。没有 `/apps/<app-id>/` 前缀、也没有 `x-nas-service` 的普通 `/` 请求仍走默认 `web` 服务，不会自动进入某个 Marketplace 应用。
+
+云端 iframe、LAN Web 和 App 模式打开应用时，必须优先使用同源 `/apps/<app-id>/`。推荐做法：
+
+- App Store 返回应用的 service key 或 launch metadata。
+- Web 端和 App 端统一打开 `/apps/<app-id>/`。
+- iframe 使用 edge-proxy 同源 URL，而不是直接暴露宿主 `127.0.0.1:<port>`。
+- Service Worker 只用于可用环境下的 header 注入增强。
+
+不可改造的三方 Web 应用如果要求根路径运行，可以声明为 root-origin-required surface，由系统使用独立端口、独立 origin、重写代理或远程浏览器模式处理。不要把所有三方页面强行挂到 basePath 下。
+
+### 验证
+
+安装并启动后，应至少验证：
+
+```bash
+curl http://127.0.0.1/apps/agent.hermes-runtime/
+```
+
+预期返回应用网页的 `2xx` 响应。测试时也要确认：
+
+- `/var/lib/nas/edge-proxy.d/<app-id>.json` 存在且 JSON 合法。
+- 应用停止后该片段被删除。
+- `curl -H 'x-nas-service: agent.hermes-runtime' http://127.0.0.1/` 也能作为调试入口返回 `2xx`。
+- edge-proxy 不需要 Docker daemon 全局 mirror、宿主 Docker socket 或应用内部网络权限才能转发。
+
 ## 系统能力 API
 
 安装成功后，NexusGen 会把应用能力注册到能力注册表。其他软件通过以下 API 调用能力。

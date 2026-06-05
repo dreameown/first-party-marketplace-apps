@@ -28,12 +28,7 @@ trap 'rm -rf "${LOCK_DIR}"' EXIT
 
 hermes_write_state "${STATE_DIR}" 3 0 6 70 0 "${ROOT}"
 
-if docker image inspect "${HERMES_AGENT_IMAGE}" >/dev/null 2>&1; then
-  hermes_log "image already present: ${HERMES_AGENT_IMAGE}"
-else
-  hermes_log "pull image: ${HERMES_AGENT_IMAGE}"
-  docker pull "${HERMES_AGENT_IMAGE}"
-fi
+hermes_pull_agent_image "${ROOT}"
 
 if docker image inspect "nas/hermes-runtime-socket-proxy:20260604" >/dev/null 2>&1; then
   hermes_log "socket proxy image already present"

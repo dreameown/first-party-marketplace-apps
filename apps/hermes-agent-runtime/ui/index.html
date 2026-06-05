@@ -14,6 +14,7 @@
         --text: #f4f7fb;
         --muted: #9aa7b5;
         --accent: #42c4a3;
+        --warning: #f7c66a;
         --danger: #ff6b6b;
       }
       * { box-sizing: border-box; }
@@ -38,16 +39,33 @@
         border-bottom: 1px solid var(--border);
         background: var(--panel);
       }
-      h1 {
-        margin: 0;
-        font-size: 16px;
-        font-weight: 650;
-      }
+      h1, h2, h3 { margin: 0; }
+      h1 { font-size: 16px; font-weight: 650; }
+      h2 { font-size: 13px; font-weight: 650; color: var(--muted); }
+      h3 { font-size: 13px; font-weight: 650; }
       .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
         color: var(--muted);
         font-size: 12px;
       }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--muted);
+      }
+      .dot.ok { background: var(--accent); }
+      .dot.busy { background: var(--warning); }
+      .dot.error { background: var(--danger); }
       main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 320px;
+        min-height: 0;
+      }
+      .chat {
+        min-width: 0;
         overflow: auto;
         padding: 18px;
       }
@@ -65,12 +83,59 @@
         background: var(--panel);
         white-space: pre-wrap;
       }
-      .message.user {
-        background: var(--panel-2);
-      }
+      .message.user { background: var(--panel-2); }
+      .message.error { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--danger); }
       .message .role {
         display: block;
         margin-bottom: 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      aside {
+        min-height: 0;
+        overflow: auto;
+        border-left: 1px solid var(--border);
+        background: #15191d;
+        padding: 14px;
+      }
+      .panel {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel);
+        padding: 12px;
+        margin-bottom: 12px;
+      }
+      .rows {
+        display: grid;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .value {
+        color: var(--text);
+        text-align: right;
+        word-break: break-word;
+      }
+      .list {
+        display: grid;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .item {
+        border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+        border-radius: 8px;
+        padding: 9px;
+        background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+      }
+      .item p {
+        margin: 4px 0 0;
         color: var(--muted);
         font-size: 12px;
       }
@@ -108,8 +173,9 @@
         cursor: not-allowed;
         opacity: .55;
       }
-      .error {
-        color: var(--danger);
+      @media (max-width: 860px) {
+        main { grid-template-columns: 1fr; }
+        aside { border-left: 0; border-top: 1px solid var(--border); }
       }
     </style>
   </head>
@@ -117,15 +183,45 @@
     <div class="shell">
       <header>
         <h1>Hermes Agent</h1>
-        <span class="status" id="status">ready</span>
+        <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">初始化</span></span>
       </header>
       <main>
-        <div class="messages" id="messages">
-          <div class="message">
-            <span class="role">system</span>
-            Hermes 独立运行在卖场应用容器中。文件和系统工具访问由应用声明的策略控制，不直接挂载宿主机。
+        <section class="chat">
+          <div class="messages" id="messages">
+            <div class="message">
+              <span class="role">system</span>
+              Hermes 作为独立卖场应用运行。此页面通过 Hermes 自身的 OpenAI-compatible API 与运行时通信，Tools 与 Skills 信息来自运行时能力接口和应用声明。
+            </div>
           </div>
-        </div>
+        </section>
+        <aside>
+          <section class="panel">
+            <h2>Runtime</h2>
+            <div class="rows">
+              <div class="row"><span>Health</span><span class="value" id="healthValue">-</span></div>
+              <div class="row"><span>API</span><span class="value" id="apiValue">/v1</span></div>
+              <div class="row"><span>Model</span><span class="value" id="modelValue">hermes-agent</span></div>
+            </div>
+          </section>
+          <section class="panel">
+            <h2>Tools</h2>
+            <div class="list" id="toolsList">
+              <div class="item">
+                <h3>加载中</h3>
+                <p>正在读取 Hermes capabilities。</p>
+              </div>
+            </div>
+          </section>
+          <section class="panel">
+            <h2>Skills</h2>
+            <div class="list" id="skillsList">
+              <div class="item">
+                <h3>Hermes Official Skill Library</h3>
+                <p>通过 Hermes runtime 内的 official source 安装与启用，不注入 NexusGen 系统层 skills。</p>
+              </div>
+            </div>
+          </section>
+        </aside>
       </main>
       <form id="form">
         <textarea id="prompt" placeholder="输入任务..."></textarea>
@@ -133,12 +229,38 @@
       </form>
     </div>
     <script>
+      const RuntimeState = Object.freeze({ Booting: 1, Ready: 2, Busy: 3, Error: 4 });
       const messages = document.getElementById('messages');
       const form = document.getElementById('form');
       const promptInput = document.getElementById('prompt');
       const sendButton = document.getElementById('send');
-      const statusEl = document.getElementById('status');
+      const statusText = document.getElementById('statusText');
+      const statusDot = document.getElementById('statusDot');
+      const healthValue = document.getElementById('healthValue');
+      const modelValue = document.getElementById('modelValue');
+      const toolsList = document.getElementById('toolsList');
+      const skillsList = document.getElementById('skillsList');
       const history = [];
+
+      function endpoint(path) {
+        return new URL(path.replace(/^\/+/, ''), window.location.href);
+      }
+
+      function setState(state) {
+        const labels = {
+          [RuntimeState.Booting]: '初始化',
+          [RuntimeState.Ready]: '就绪',
+          [RuntimeState.Busy]: '运行中',
+          [RuntimeState.Error]: '异常',
+        };
+        statusText.textContent = labels[state] || labels[RuntimeState.Booting];
+        statusDot.className = 'dot';
+        if (state === RuntimeState.Ready) statusDot.classList.add('ok');
+        if (state === RuntimeState.Busy) statusDot.classList.add('busy');
+        if (state === RuntimeState.Error) statusDot.classList.add('error');
+        sendButton.disabled = state === RuntimeState.Busy;
+        promptInput.disabled = state === RuntimeState.Busy;
+      }
 
       function append(role, text, className) {
         const item = document.createElement('div');
@@ -153,23 +275,91 @@
         return item;
       }
 
-      function setBusy(busy) {
-        sendButton.disabled = busy;
-        promptInput.disabled = busy;
-        statusEl.textContent = busy ? 'running' : 'ready';
+      function renderList(target, items, emptyTitle, emptyDescription) {
+        target.innerHTML = '';
+        if (!items.length) {
+          const empty = document.createElement('div');
+          empty.className = 'item';
+          empty.innerHTML = `<h3>${emptyTitle}</h3><p>${emptyDescription}</p>`;
+          target.appendChild(empty);
+          return;
+        }
+        for (const item of items) {
+          const node = document.createElement('div');
+          node.className = 'item';
+          const title = document.createElement('h3');
+          title.textContent = item.title;
+          const desc = document.createElement('p');
+          desc.textContent = item.description || '';
+          node.appendChild(title);
+          node.appendChild(desc);
+          target.appendChild(node);
+        }
+      }
+
+      async function refreshRuntimeInfo() {
+        setState(RuntimeState.Booting);
+        try {
+          const [healthResponse, modelsResponse, capabilitiesResponse] = await Promise.all([
+            fetch(endpoint('health')),
+            fetch(endpoint('v1/models')),
+            fetch(endpoint('v1/capabilities')),
+          ]);
+          healthValue.textContent = healthResponse.ok ? 'OK' : `HTTP ${healthResponse.status}`;
+          const modelsPayload = modelsResponse.ok ? await modelsResponse.json() : {};
+          const model = modelsPayload.data?.[0]?.id || 'hermes-agent';
+          modelValue.textContent = model;
+          const capabilities = capabilitiesResponse.ok ? await capabilitiesResponse.json() : {};
+          const rawTools = Array.isArray(capabilities.tools)
+            ? capabilities.tools
+            : Array.isArray(capabilities.capabilities)
+            ? capabilities.capabilities
+            : [];
+          renderList(
+            toolsList,
+            rawTools.map((tool) => ({
+              title: String(tool.name || tool.id || tool.type || 'tool'),
+              description: String(tool.description || tool.detail || ''),
+            })),
+            '未返回 tools',
+            'Hermes runtime 当前没有通过 /v1/capabilities 返回工具列表。'
+          );
+          renderList(
+            skillsList,
+            [
+              {
+                title: 'Hermes Official Skill Library',
+                description: '应用内声明的第一方 Hermes skills source，后续应由 Hermes CLI/API 执行 browse/install。',
+              },
+              ...(Array.isArray(capabilities.skills)
+                ? capabilities.skills.map((skill) => ({
+                    title: String(skill.name || skill.id || 'skill'),
+                    description: String(skill.description || ''),
+                  }))
+                : []),
+            ],
+            '未返回 skills',
+            'Hermes runtime 当前没有通过 /v1/capabilities 返回 skills 列表。'
+          );
+          setState(healthResponse.ok ? RuntimeState.Ready : RuntimeState.Error);
+        } catch (error) {
+          healthValue.textContent = error?.message || String(error);
+          renderList(toolsList, [], '读取失败', '无法连接 Hermes runtime。');
+          setState(RuntimeState.Error);
+        }
       }
 
       async function send(prompt) {
         history.push({ role: 'user', content: prompt });
         append('user', prompt, 'user');
-        setBusy(true);
+        setState(RuntimeState.Busy);
         const assistant = append('assistant', '');
         try {
-          const response = await fetch('/v1/chat/completions', {
+          const response = await fetch(endpoint('v1/chat/completions'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              model: 'hermes-agent',
+              model: modelValue.textContent || 'hermes-agent',
               stream: false,
               messages: history,
             }),
@@ -177,14 +367,14 @@
           const rawText = await response.text();
           if (!response.ok) throw new Error(rawText || `HTTP ${response.status}`);
           const payload = rawText ? JSON.parse(rawText) : {};
-          const content = payload.choices?.[0]?.message?.content || payload.content || '';
+          const content = payload.choices?.[0]?.message?.content || payload.output_text || payload.content || '';
           assistant.appendChild(document.createTextNode(String(content || '已完成。')));
           history.push({ role: 'assistant', content: String(content || '') });
+          setState(RuntimeState.Ready);
         } catch (error) {
           assistant.classList.add('error');
           assistant.appendChild(document.createTextNode(error?.message || String(error)));
-        } finally {
-          setBusy(false);
+          setState(RuntimeState.Error);
         }
       }
 
@@ -195,6 +385,8 @@
         promptInput.value = '';
         void send(prompt);
       });
+
+      void refreshRuntimeInfo();
     </script>
   </body>
 </html>

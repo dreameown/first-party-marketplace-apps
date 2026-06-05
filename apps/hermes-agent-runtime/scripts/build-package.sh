@@ -14,6 +14,8 @@ COPYFILE_DISABLE=1 tar \
   --exclude="./dist" \
   --exclude="./.DS_Store" \
   --exclude="._*" \
+  --exclude="*/__pycache__" \
+  --exclude="*.pyc" \
   -C "${ROOT}" \
   -czf "${DIST_DIR}/${PACKAGE_NAME}" \
   .

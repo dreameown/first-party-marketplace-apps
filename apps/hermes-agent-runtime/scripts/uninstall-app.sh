@@ -26,6 +26,7 @@ if [[ -f "${INSTALL_ROOT}/scripts/hermes-runtime-common.sh" ]]; then
   # shellcheck source=hermes-runtime-common.sh
   source "${INSTALL_ROOT}/scripts/hermes-runtime-common.sh"
   "${INSTALL_ROOT}/scripts/stop-runtime.sh" || true
+  hermes_remove_edge_proxy_fragment || true
   HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh" uninstall || true
 fi
 

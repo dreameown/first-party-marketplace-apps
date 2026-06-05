@@ -50,6 +50,57 @@ services:
       API_SERVER_HOST: "0.0.0.0"
       API_SERVER_PORT: "8642"
       API_SERVER_KEY: ${HERMES_AGENT_API_KEY:-}
+      HERMES_INFERENCE_PROVIDER: ${HERMES_INFERENCE_PROVIDER:-custom}
+      HERMES_MODEL_ID: ${HERMES_MODEL_ID:-qwen3.6-flash}
+      OPENAI_BASE_URL: ${HERMES_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
+      OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
+      OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
+      NAS_HERMES_WORKSPACE_DIR: /workspace
+    volumes:
+      - type: bind
+        source: ${HERMES_AGENT_DATA_HOST:?HERMES_AGENT_DATA_HOST must be resolved from nas-config}
+        target: /opt/data
+      - type: bind
+        source: ${HERMES_AGENT_WORKSPACE_HOST:?HERMES_AGENT_WORKSPACE_HOST must be resolved from nas-config}
+        target: /workspace
+      - type: bind
+        source: ./skills
+        target: /opt/nas/hermes-app-skills
+        read_only: true
+
+  hermes-api-adapter:
+    image: ${HERMES_AGENT_IMAGE:-nousresearch/hermes-agent:latest}
+    container_name: nas-hermes-api-adapter
+    restart: unless-stopped
+    entrypoint: ["/opt/hermes/.venv/bin/python3"]
+    command: ["/opt/nas/hermes-api-adapter.py"]
+    depends_on:
+      - nas-ai-gateway-proxy
+      - hermes-agent-runtime
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /run:size=64m,mode=0755,exec
+      - /tmp:size=256m,mode=1777
+      - /var/tmp:size=128m,mode=1777
+    networks:
+      - hermes-runtime
+    environment:
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: ${HERMES_AGENT_API_KEY:-}
+      API_SERVER_MODEL_NAME: ${HERMES_API_MODEL_NAME:-hermes-agent}
+      HERMES_INFERENCE_PROVIDER: ${HERMES_INFERENCE_PROVIDER:-custom}
+      HERMES_MODEL_ID: ${HERMES_MODEL_ID:-qwen3.6-flash}
+      OPENAI_BASE_URL: ${HERMES_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
       NAS_HERMES_WORKSPACE_DIR: /workspace
@@ -63,8 +114,8 @@ services:
         source: ${HERMES_AGENT_WORKSPACE_HOST:?HERMES_AGENT_WORKSPACE_HOST must be resolved from nas-config}
         target: /workspace
       - type: bind
-        source: ./skills
-        target: /opt/nas/hermes-app-skills
+        source: ./scripts/hermes-api-adapter.py
+        target: /opt/nas/hermes-api-adapter.py
         read_only: true
 
   hermes-web:
@@ -89,6 +140,10 @@ services:
       - type: bind
         source: ./ui/nginx.conf
         target: /etc/nginx/nginx.conf
+        read_only: true
+      - type: bind
+        source: ${HERMES_NGINX_RUNTIME_CONF_HOST:?HERMES_NGINX_RUNTIME_CONF_HOST must be generated before compose up}
+        target: /etc/nginx/conf.d/hermes-runtime.conf
         read_only: true
       - type: bind
         source: ./ui
