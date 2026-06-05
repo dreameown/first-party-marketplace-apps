@@ -172,6 +172,32 @@ system_admin
 --install-root <path>
 ```
 
+### Docker 时区契约
+
+应用市场安装的 Docker runtime 必须继承 NAS 系统时区。基础安装包会在 `/etc/nas/nas.env` 写入 `NAS_TIMEZONE`；如果宿主机能读取系统时区，则使用宿主机时区，否则默认 `Asia/Shanghai`。应用市场后端在创建容器和执行本地安装器脚本时统一注入 `NAS_TIMEZONE` 与 `TZ`，应用不得自行硬编码其它默认时区。
+
+由 Store 直接创建的 Docker 应用不需要额外配置，容器环境会自动包含：
+
+```bash
+NAS_TIMEZONE=<system-timezone>
+TZ=<system-timezone>
+```
+
+使用本地安装器或 `docker compose` 的应用，compose 文件必须显式复用统一时区变量：
+
+```yaml
+x-nas-timezone-env: &nas-timezone-env
+  NAS_TIMEZONE: ${NAS_TIMEZONE:-Asia/Shanghai}
+  TZ: ${NAS_TIMEZONE:-Asia/Shanghai}
+
+services:
+  app-runtime:
+    environment:
+      <<: *nas-timezone-env
+```
+
+如果应用确实需要与 NAS 系统不同的业务时区，必须在 manifest 或安装文档中声明原因，并作为应用自身配置项暴露给用户；不得在安装脚本中静默覆盖 `NAS_TIMEZONE` 或 `TZ`。
+
 脚本状态文件必须写入系统指定状态目录，使用数字枚举表达状态，不使用自然语言作为机器可读状态：
 
 ```json

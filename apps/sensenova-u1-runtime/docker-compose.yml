@@ -4,6 +4,10 @@ x-nas-logging: &nas-logging
     max-size: ${NAS_DOCKER_LOG_MAX_SIZE:-20m}
     max-file: "${NAS_DOCKER_LOG_MAX_FILE:-5}"
 
+x-nas-timezone-env: &nas-timezone-env
+  NAS_TIMEZONE: ${NAS_TIMEZONE:-Asia/Shanghai}
+  TZ: ${NAS_TIMEZONE:-Asia/Shanghai}
+
 services:
   sensenova-u1-runtime:
     image: ${SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}
@@ -15,6 +19,8 @@ services:
     container_name: nas-sensenova-u1-runtime
     restart: unless-stopped
     logging: *nas-logging
+    environment:
+      <<: *nas-timezone-env
     command: ["/sensenova-u1-runtime", "-config", "/config/runtime.json"]
     volumes:
       - type: bind
