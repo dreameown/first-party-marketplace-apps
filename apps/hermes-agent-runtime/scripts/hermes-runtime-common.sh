@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260606.1"
+HERMES_PACKAGE_VERSION="20260606.2"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -15,6 +15,7 @@ HERMES_DEFAULT_GID="10000"
 HERMES_DEFAULT_INFERENCE_PROVIDER="custom"
 HERMES_DEFAULT_MODEL_ID="qwen3.6-flash"
 HERMES_DEFAULT_OPENAI_API_KEY="nas-ai-system"
+HERMES_DEFAULT_SEARCH_ENGINE_URL="https://www.baidu.com/s?wd="
 HERMES_PULL_ATTEMPT_TIMEOUT_SECONDS="1800"
 HERMES_EDGE_PROXY_CONFIG_DIR="/var/lib/nas/edge-proxy.d"
 HERMES_EDGE_PROXY_FRAGMENT="hermes-agent-runtime.json"
@@ -111,6 +112,7 @@ hermes_write_runtime_env_file() {
   tmp="$(mktemp)"
   {
     printf 'GATEWAY_DEVICE_PROXY_SHARED_SECRET=%s\n' "${GATEWAY_DEVICE_PROXY_SHARED_SECRET}"
+    printf 'HERMES_DEFAULT_SEARCH_ENGINE_URL=%s\n' "${HERMES_DEFAULT_SEARCH_ENGINE_URL}"
   } >"${tmp}"
   install -m 0600 "${tmp}" "${env_path}"
   rm -f "${tmp}"
@@ -480,7 +482,9 @@ hermes_resolve_runtime_env() {
   export HERMES_OPENAI_BASE_URL="${HERMES_OPENAI_BASE_URL:-${NAS_HERMES_UPSTREAM_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}}"
   export HERMES_OPENAI_API_BASE_URL="${HERMES_OPENAI_API_BASE_URL:-${HERMES_OPENAI_BASE_URL}}"
   export HERMES_OPENAI_API_KEY="${HERMES_OPENAI_API_KEY:-${NAS_HERMES_UPSTREAM_OPENAI_API_KEY:-${HERMES_DEFAULT_OPENAI_API_KEY}}}"
+  export HERMES_DEFAULT_SEARCH_ENGINE_URL="${HERMES_DEFAULT_SEARCH_ENGINE_URL:-${NAS_HERMES_DEFAULT_SEARCH_ENGINE_URL:-https://www.baidu.com/s?wd=}}"
   hermes_resolve_gateway_secret
+  hermes_write_runtime_env_file "${state_dir}"
   export HERMES_AGENT_DATA_HOST="${HERMES_AGENT_DATA_HOST:-${workspace_root}/agent/hermes-runtime}"
   export HERMES_AGENT_WORKSPACE_HOST="${HERMES_AGENT_WORKSPACE_HOST:-${HERMES_AGENT_DATA_HOST}/workspace}"
   export NAS_RUN_HOST="${NAS_RUN_HOST:-${NAS_RUN_DIR:-/run/nas}}"
@@ -563,12 +567,22 @@ hermes_installed_version() {
 hermes_compose() {
   local root="$1"
   shift
+  local state_dir="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
+  local env_path="${state_dir}/${HERMES_RUNTIME_ENV_FILE}"
   if docker compose version >/dev/null 2>&1; then
-    docker compose -p "${HERMES_COMPOSE_PROJECT}" -f "${root}/docker-compose.yml" "$@"
+    if [[ -f "${env_path}" ]]; then
+      docker compose --env-file "${env_path}" -p "${HERMES_COMPOSE_PROJECT}" -f "${root}/docker-compose.yml" "$@"
+    else
+      docker compose -p "${HERMES_COMPOSE_PROJECT}" -f "${root}/docker-compose.yml" "$@"
+    fi
     return
   fi
   if command -v docker-compose >/dev/null 2>&1; then
-    docker-compose -p "${HERMES_COMPOSE_PROJECT}" -f "${root}/docker-compose.yml" "$@"
+    if [[ -f "${env_path}" ]]; then
+      docker-compose --env-file "${env_path}" -p "${HERMES_COMPOSE_PROJECT}" -f "${root}/docker-compose.yml" "$@"
+    else
+      docker-compose -p "${HERMES_COMPOSE_PROJECT}" -f "${root}/docker-compose.yml" "$@"
+    fi
     return
   fi
   hermes_die "docker compose is required"

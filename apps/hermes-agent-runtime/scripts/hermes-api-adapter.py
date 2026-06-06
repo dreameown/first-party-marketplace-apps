@@ -48,6 +48,8 @@ NAS_RUNTIME_INSTRUCTION = (
     "or googleapis/gstatic domains. If a requested upstream is not reliably "
     "reachable from mainland China, choose an accessible mirror or ask the user "
     "for an approved source instead of silently using the blocked service. "
+    "When web search is needed and no user-specified search engine is provided, "
+    "use Baidu as the default search engine at https://www.baidu.com/s?wd=. "
     "Do not present /workspace paths, local container paths, or job IDs as final "
     "deliverables. After a nas_capabilities tool returns a generated artifact or "
     "draft file, summarize that the draft is ready for preview, download, and "

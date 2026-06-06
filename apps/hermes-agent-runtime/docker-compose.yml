@@ -64,6 +64,7 @@ services:
       OPENAI_BASE_URL: ${HERMES_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
+      HERMES_DEFAULT_SEARCH_ENGINE_URL: ${HERMES_DEFAULT_SEARCH_ENGINE_URL:-https://www.baidu.com/s?wd=}
       NAS_HERMES_WORKSPACE_DIR: /workspace
       HOME: /opt/data
       GIT_CONFIG_GLOBAL: ${HERMES_GIT_CONFIG_GLOBAL:-/opt/data/gitconfig}
@@ -133,6 +134,7 @@ services:
       OPENAI_BASE_URL: ${HERMES_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_BASE_URL: ${HERMES_OPENAI_API_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}
       OPENAI_API_KEY: ${HERMES_OPENAI_API_KEY:-}
+      HERMES_DEFAULT_SEARCH_ENGINE_URL: ${HERMES_DEFAULT_SEARCH_ENGINE_URL:-https://www.baidu.com/s?wd=}
       NAS_HERMES_WORKSPACE_DIR: /workspace
       NAS_SYSTEM_API_BASE_URL: ${NAS_SYSTEM_API_BASE_URL:-http://nas-host-gateway:3000}
       NAS_HERMES_APP_MANIFEST_PATH: /opt/nas/hermes-app-manifest.json
