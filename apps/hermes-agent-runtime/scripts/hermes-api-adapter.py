@@ -720,6 +720,8 @@ def direct_artifact_kind_from_text(text: str) -> str:
     if not any(word in lowered for word in DIRECT_ARTIFACT_CREATE_WORDS):
         return ""
     for kind, keywords in DIRECT_ARTIFACT_KEYWORDS:
+        if kind != DirectArtifactKind.IMAGE:
+            continue
         if any(keyword in lowered for keyword in keywords):
             return kind
     return ""

@@ -35,6 +35,7 @@ hermes_load_nas_env
 STATE_DIR="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
 hermes_resolve_gateway_secret
 hermes_write_runtime_env_file "${STATE_DIR}"
+hermes_schedule_nas_backend_gateway_env_refresh
 sed -e "s|/opt/nas-stack/apps/hermes-agent-runtime|${INSTALL_ROOT}|g" \
   "${ROOT}/deploy/systemd/${HERMES_SERVICE_NAME}.service" >"${tmp}"
 install -m 0644 "${tmp}" "${SYSTEMD_DIR}/${HERMES_SERVICE_NAME}.service"

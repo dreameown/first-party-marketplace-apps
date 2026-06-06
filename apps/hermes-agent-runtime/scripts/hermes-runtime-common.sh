@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260606.3"
+HERMES_PACKAGE_VERSION="20260606.6"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -22,6 +22,8 @@ HERMES_EDGE_PROXY_FRAGMENT="hermes-agent-runtime.json"
 HERMES_API_KEY_FILE="api-server-key"
 HERMES_RUNTIME_ENV_FILE="runtime.env"
 HERMES_NGINX_RUNTIME_CONF="nginx-runtime.conf"
+HERMES_NAS_ENV_FILE="/etc/nas/nas.env"
+HERMES_NAS_BACKEND_PM2_APP="nas-backend"
 HERMES_NETWORK_ACCESS_DIRECT=0
 HERMES_NETWORK_ACCESS_PROXY=1
 HERMES_NETWORK_ACCESS_GITHUB_MIRROR=2
@@ -48,9 +50,9 @@ hermes_warn() { echo "[hermes-agent-runtime][warn] $*" >&2; }
 hermes_die() { echo "[hermes-agent-runtime][error] $*" >&2; exit 1; }
 
 hermes_load_nas_env() {
-  if [[ -f /etc/nas/nas.env ]]; then
+  if [[ -f "${HERMES_NAS_ENV_FILE}" ]]; then
     # shellcheck disable=SC1091
-    source /etc/nas/nas.env
+    source "${HERMES_NAS_ENV_FILE}"
   fi
 }
 
@@ -60,6 +62,83 @@ hermes_generate_secret() {
     return
   fi
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+hermes_read_env_file_value() {
+  local env_file="$1"
+  local key="$2"
+  local line
+  [[ -f "${env_file}" ]] || return 0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    case "${line}" in
+      "${key}="*)
+        printf '%s\n' "${line#*=}"
+        return 0
+        ;;
+    esac
+  done <"${env_file}"
+}
+
+hermes_install_env_file() {
+  local tmp="$1"
+  local env_file="$2"
+  local mode="0600"
+  if [[ -f "${env_file}" ]]; then
+    mode="$(stat -c '%a' "${env_file}" 2>/dev/null || printf '0600')"
+  fi
+  install -m "${mode}" "${tmp}" "${env_file}"
+}
+
+hermes_set_nas_env_key() {
+  local key="$1"
+  local value="$2"
+  local env_file="${HERMES_NAS_ENV_FILE}"
+  local env_dir
+  env_dir="$(dirname "${env_file}")"
+  mkdir -p "${env_dir}"
+
+  local tmp
+  tmp="$(mktemp)"
+  local found=0
+  local line
+  if [[ -f "${env_file}" ]]; then
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      case "${line}" in
+        "${key}="*)
+          if [[ "${found}" -eq 0 ]]; then
+            printf '%s=%s\n' "${key}" "${value}" >>"${tmp}"
+            found=1
+          fi
+          ;;
+        *)
+          printf '%s\n' "${line}" >>"${tmp}"
+          ;;
+      esac
+    done <"${env_file}"
+  fi
+  if [[ "${found}" -eq 0 ]]; then
+    printf '%s=%s\n' "${key}" "${value}" >>"${tmp}"
+  fi
+  hermes_install_env_file "${tmp}" "${env_file}"
+  rm -f "${tmp}"
+}
+
+hermes_ensure_nas_gateway_secret() {
+  local file_secret
+  file_secret="$(hermes_read_env_file_value "${HERMES_NAS_ENV_FILE}" GATEWAY_DEVICE_PROXY_SHARED_SECRET | tail -n 1)"
+  local configured_secret="${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-${NAS_GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}}"
+  local resolved_secret="${file_secret:-${configured_secret}}"
+
+  if [[ -z "${resolved_secret}" ]]; then
+    resolved_secret="$(hermes_generate_secret)"
+    hermes_log "created NexusGen gateway secret"
+  fi
+
+  if [[ "${file_secret}" != "${resolved_secret}" ]]; then
+    hermes_set_nas_env_key GATEWAY_DEVICE_PROXY_SHARED_SECRET "${resolved_secret}"
+  fi
+
+  export GATEWAY_DEVICE_PROXY_SHARED_SECRET="${resolved_secret}"
 }
 
 hermes_validate_api_key() {
@@ -100,8 +179,37 @@ hermes_resolve_api_key() {
 }
 
 hermes_resolve_gateway_secret() {
-  local configured_secret="${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-${NAS_GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}}"
-  export GATEWAY_DEVICE_PROXY_SHARED_SECRET="${configured_secret}"
+  hermes_ensure_nas_gateway_secret
+  [[ -n "${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}" ]] || hermes_die "NexusGen gateway secret is required"
+}
+
+hermes_schedule_nas_backend_gateway_env_refresh() {
+  hermes_resolve_gateway_secret
+  if ! command -v systemd-run >/dev/null 2>&1; then
+    hermes_warn "systemd-run not found; nas-backend gateway env refresh will run on the next backend restart"
+    return 0
+  fi
+
+  local unit_name="nas-hermes-refresh-nas-backend-env"
+  local refresh_command
+  refresh_command=$(
+    cat <<CMD
+if command -v pm2 >/dev/null 2>&1 && pm2 describe "${HERMES_NAS_BACKEND_PM2_APP}" >/dev/null 2>&1; then
+  set -a
+  source "${HERMES_NAS_ENV_FILE}"
+  set +a
+  pm2 restart "${HERMES_NAS_BACKEND_PM2_APP}" --update-env
+  pm2 save --force >/dev/null 2>&1 || true
+fi
+CMD
+  )
+
+  systemd-run \
+    --unit="${unit_name}" \
+    --collect \
+    --on-active=20s \
+    /bin/bash -lc "${refresh_command}" >/dev/null 2>&1 \
+    || hermes_warn "failed to schedule nas-backend gateway env refresh"
 }
 
 hermes_write_runtime_env_file() {
