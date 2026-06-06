@@ -40,6 +40,12 @@ NAS_RUNTIME_INSTRUCTION = (
     "through the nas_capabilities tools. Use nas_generate_image for images, "
     "nas_generate_word for Word documents, nas_generate_pdf for PDFs, "
     "nas_generate_ppt for PowerPoint files, and nas_generate_excel for spreadsheets. "
+    "If the user requests a PPT, PowerPoint, slide deck, Word, DOCX, PDF, Excel, "
+    "spreadsheet, XLSX, or generated image deliverable, you must call the matching "
+    "nas_capabilities tool before answering. You may say a tool is unavailable "
+    "only after the matching nas_capabilities tool was actually invoked and "
+    "returned a failure. Never replace a requested file or image deliverable with "
+    "plain text when the NexusGen capability bridge is available. "
     "For every network request, package download, web lookup, repository fetch, "
     "or external documentation reference, prefer services, mirrors, package "
     "registries, search sources, and websites that are reachable from mainland "
@@ -673,6 +679,165 @@ def latest_user_content(messages: list[dict[str, str]]) -> str:
     return ""
 
 
+class DirectArtifactKind:
+    IMAGE = "generateImage"
+    WORD = "generateWord"
+    PDF = "generatePdf"
+    PPT = "generatePpt"
+    EXCEL = "generateExcel"
+
+
+DIRECT_ARTIFACT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (DirectArtifactKind.PPT, ("ppt", "pptx", "powerpoint", "slide deck", "slides", "幻灯片", "演示文稿")),
+    (DirectArtifactKind.WORD, ("word", "docx")),
+    (DirectArtifactKind.PDF, ("pdf",)),
+    (DirectArtifactKind.EXCEL, ("excel", "xlsx", "spreadsheet", "表格")),
+    (DirectArtifactKind.IMAGE, ("生成图片", "生成一张", "画一张", "图片生成", "画图", "出图")),
+)
+
+DIRECT_ARTIFACT_CREATE_WORDS = (
+    "生成",
+    "创建",
+    "制作",
+    "做一份",
+    "做一个",
+    "安排",
+    "画",
+    "绘制",
+    "出图",
+    "create",
+    "generate",
+    "make",
+    "build",
+)
+
+
+def direct_artifact_kind_from_text(text: str) -> str:
+    content = str(text or "").strip()
+    if not content:
+        return ""
+    lowered = content.lower()
+    if not any(word in lowered for word in DIRECT_ARTIFACT_CREATE_WORDS):
+        return ""
+    for kind, keywords in DIRECT_ARTIFACT_KEYWORDS:
+        if any(keyword in lowered for keyword in keywords):
+            return kind
+    return ""
+
+
+def direct_artifact_title(text: str, kind: str) -> str:
+    content = " ".join(str(text or "").strip().split())
+    title = content
+    for _, keywords in DIRECT_ARTIFACT_KEYWORDS:
+        for keyword in keywords:
+            title = remove_text_fragment(title, keyword)
+    for word in DIRECT_ARTIFACT_CREATE_WORDS:
+        title = remove_text_fragment(title, word)
+    for word in ("给我", "帮我", "请", "一个", "一份", "一张", "做成", "整理成"):
+        title = remove_text_fragment(title, word)
+    title = title.strip(" ，,。；;：:")
+    if title:
+        return title[:48]
+    if content:
+        return content[:48]
+    if kind == DirectArtifactKind.PPT:
+        return "NexusGen 演示文稿"
+    if kind == DirectArtifactKind.EXCEL:
+        return "NexusGen 表格"
+    if kind == DirectArtifactKind.IMAGE:
+        return "NexusGen 图片"
+    return "NexusGen 文档"
+
+
+def remove_text_fragment(text: str, fragment: str) -> str:
+    output = str(text or "")
+    needle = str(fragment or "")
+    if not needle:
+        return output
+    lowered_output = output.lower()
+    lowered_needle = needle.lower()
+    while True:
+        index = lowered_output.find(lowered_needle)
+        if index < 0:
+            return output
+        output = output[:index] + output[index + len(needle):]
+        lowered_output = output.lower()
+
+
+def direct_artifact_arguments(text: str, kind: str) -> dict[str, Any]:
+    title = direct_artifact_title(text, kind)
+    if kind == DirectArtifactKind.IMAGE:
+        return {"prompt": text}
+    if kind == DirectArtifactKind.PPT:
+        return {
+            "title": title,
+            "subject": text,
+            "slides": [
+                {
+                    "title": title,
+                    "bullets": [
+                        text,
+                        "请围绕主题生成结构化内容。",
+                    ],
+                }
+            ],
+        }
+    if kind == DirectArtifactKind.EXCEL:
+        return {
+            "title": title,
+            "sheets": [
+                {
+                    "name": "Sheet1",
+                    "columns": ["主题", "说明"],
+                    "rows": [[title, text]],
+                }
+            ],
+        }
+    return {
+        "title": title,
+        "content": text,
+        "sections": [
+            {
+                "heading": title,
+                "content": text,
+            }
+        ],
+    }
+
+
+def artifact_ready_answer(kind: str, result: dict[str, Any]) -> str:
+    message = str(result.get("message") or "").strip()
+    draft_file = result.get("draftFile")
+    name = ""
+    if isinstance(draft_file, dict):
+        name = str(draft_file.get("name") or draft_file.get("label") or "").strip()
+    if kind == DirectArtifactKind.IMAGE:
+        return message or "图片草稿已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
+    if name:
+        return f"{name} 已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
+    return message or "草稿已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
+
+
+def maybe_handle_direct_artifact_generation(
+    messages: list[dict[str, str]],
+    request_id: str,
+) -> str | None:
+    user_text = latest_user_content(messages)
+    kind = direct_artifact_kind_from_text(user_text)
+    if not kind:
+        return None
+    arguments = direct_artifact_arguments(user_text, kind)
+    result_data = invoke_runtime_capability(request_id, kind, {"arguments": arguments})
+    remember_tool_result(request_id, kind, result_data)
+    result = capability_result_payload(result_data)
+    if isinstance(result, dict) and result.get("success") is False:
+        failure = str(result.get("message") or result.get("error") or "").strip()
+        return failure or "NexusGen 生成能力调用失败。"
+    if isinstance(result, dict):
+        return artifact_ready_answer(kind, result)
+    return "草稿已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
+
+
 def extract_first_url(text: str) -> str:
     starts = [index for prefix in ("https://", "http://") if (index := text.find(prefix)) >= 0]
     if not starts:
@@ -1024,10 +1189,12 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             if reset and session_id:
                 reset_session_home(owner_id, session_id)
             effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
-            direct_answer = maybe_handle_direct_skill_install(effective_messages, owner_id, session_id)
+            direct_answer = maybe_handle_direct_artifact_generation(effective_messages, request_id)
+            if direct_answer is None:
+                direct_answer = maybe_handle_direct_skill_install(effective_messages, owner_id, session_id)
             if direct_answer is not None:
                 answer = direct_answer
-                tool_results = []
+                tool_results = bridge_tool_results(request_id)
             else:
                 prompt = render_prompt(effective_messages)
                 answer = run_hermes(prompt, owner_id, session_id, request_id)
