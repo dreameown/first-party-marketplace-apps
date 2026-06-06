@@ -8,6 +8,7 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/nas-stack/apps/hermes-agent-runtime
 EnvironmentFile=-/var/lib/nas/app-installers/hermes-agent-runtime/runtime.env
+ExecStartPre=/opt/nas-stack/apps/hermes-agent-runtime/scripts/sync-runtime-env.sh
 ExecStart=/opt/nas-stack/apps/hermes-agent-runtime/scripts/start-runtime.sh
 ExecStop=/opt/nas-stack/apps/hermes-agent-runtime/scripts/stop-runtime.sh
 TimeoutStartSec=300

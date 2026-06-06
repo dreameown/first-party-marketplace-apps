@@ -101,9 +101,12 @@ fi
 
 if [[ "${existing_version}" == "${HERMES_PACKAGE_VERSION}" && -f "${INSTALL_ROOT}/docker-compose.yml" ]]; then
   hermes_log "same version already installed: ${HERMES_PACKAGE_VERSION}"
-  hermes_write_state "${STATE_DIR}" 2 0 8 100 0 "${INSTALL_ROOT}"
   if [[ "${START_AFTER_INSTALL}" -eq 1 ]]; then
     HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh" --no-start
+    systemctl restart "${HERMES_SERVICE_NAME}.service"
+    hermes_write_state "${STATE_DIR}" 5 0 8 100 0 "${INSTALL_ROOT}"
+  else
+    hermes_write_state "${STATE_DIR}" 2 0 8 100 0 "${INSTALL_ROOT}"
   fi
   exit 0
 fi
@@ -127,5 +130,6 @@ fi
 
 hermes_write_state "${STATE_DIR}" 1 0 4 60 0 "${INSTALL_ROOT}"
 HERMES_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh" --no-start
-hermes_write_state "${STATE_DIR}" 2 0 8 100 0 "${INSTALL_ROOT}"
-hermes_log "installed and staged"
+systemctl restart "${HERMES_SERVICE_NAME}.service"
+hermes_write_state "${STATE_DIR}" 5 0 8 100 0 "${INSTALL_ROOT}"
+hermes_log "installed and running"

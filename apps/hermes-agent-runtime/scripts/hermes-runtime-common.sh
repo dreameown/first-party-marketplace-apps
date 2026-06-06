@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260606.6"
+HERMES_PACKAGE_VERSION="20260606.8"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -194,13 +194,18 @@ hermes_schedule_nas_backend_gateway_env_refresh() {
   local refresh_command
   refresh_command=$(
     cat <<CMD
-if command -v pm2 >/dev/null 2>&1 && pm2 describe "${HERMES_NAS_BACKEND_PM2_APP}" >/dev/null 2>&1; then
-  set -a
-  source "${HERMES_NAS_ENV_FILE}"
-  set +a
-  pm2 restart "${HERMES_NAS_BACKEND_PM2_APP}" --update-env
-  pm2 save --force >/dev/null 2>&1 || true
-fi
+for _ in \$(seq 1 24); do
+  if command -v pm2 >/dev/null 2>&1 && pm2 describe "${HERMES_NAS_BACKEND_PM2_APP}" >/dev/null 2>&1; then
+    set -a
+    source "${HERMES_NAS_ENV_FILE}"
+    set +a
+    pm2 restart "${HERMES_NAS_BACKEND_PM2_APP}" --update-env
+    pm2 save --force >/dev/null 2>&1 || true
+    exit 0
+  fi
+  sleep 5
+done
+exit 0
 CMD
   )
 
