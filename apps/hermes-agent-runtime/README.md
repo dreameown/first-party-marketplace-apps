@@ -106,11 +106,13 @@ The public preset is convenient but third-party operated. For production or
 private repositories, prefer your own HTTPS proxy and set
 `NAS_HERMES_GITHUB_MIRROR_BASE_URL` explicitly.
 
-GitHub tree skill installs are handled by the API adapter before invoking the
-Hermes model. The adapter downloads the repository archive through the configured
-GitHub mirror, scans only the requested tree for directories containing
-`SKILL.md`, and enforces bounded downloads: 128 MiB archive size, 256 MiB
-extracted target content, and 4096 files.
+GitHub tree skill installs are handled by the Hermes runtime job queue through
+the `nas_enqueue_runtime_job` tool. The main Hermes run only enqueues and polls
+the job; the background worker clones the requested repository tree, scans for
+directories containing `SKILL.md`, and enforces bounded installs: 256 MiB target
+content and 4096 files. Installed skills are written under the persistent
+Hermes data home, not the application install directory, so normal app updates
+do not remove user-installed skills.
 
 `NAS_HERMES_NO_PROXY` can add extra comma-separated direct hosts. The runtime
 always appends NAS internal hosts such as `nas-host-gateway`,

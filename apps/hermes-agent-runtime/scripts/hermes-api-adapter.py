@@ -6,13 +6,13 @@ import base64
 import hmac
 import hashlib
 import os
+import signal
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
 import uuid
-import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,13 +26,46 @@ DEFAULT_MODEL_NAME = "hermes-agent"
 JSON_CONTENT_TYPE = "application/json; charset=utf-8"
 MAX_SESSION_MESSAGES = 40
 HERMES_COMMAND_TIMEOUT_SECONDS = 600
+HERMES_COMMAND_MAX_CONCURRENCY = 2
+HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS = 20
+HERMES_USER_RUN_MAX_CONCURRENCY = 1
+HERMES_USER_RUN_BUSY_WAIT_SECONDS = 0
 API_SERVER_HOST = "0.0.0.0"
 API_SERVER_PORT = 8642
 BRIDGE_CONTEXT_TTL_SECONDS = 240
 BRIDGE_CONTEXT_HEADER = "X-Nas-Bridge-Request-Id"
-GITHUB_SKILL_ARCHIVE_MAX_BYTES = 128 * 1024 * 1024
-GITHUB_SKILL_MAX_EXTRACTED_BYTES = 256 * 1024 * 1024
-GITHUB_SKILL_MAX_FILES = 4096
+LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS = 2
+LOCAL_ARTIFACT_BASE_HOME_MAX_DEPTH = 1
+LOCAL_ARTIFACT_RUNTIME_MAX_DEPTH = 6
+LOCAL_ARTIFACT_MAX_FILES = 12
+LOCAL_ARTIFACT_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+RUNTIME_JOB_WORKER_POLL_SECONDS = 1
+RUNTIME_JOB_GIT_TIMEOUT_SECONDS = 900
+RUNTIME_JOB_MAX_SKILL_FILES = 4096
+RUNTIME_JOB_MAX_SKILL_BYTES = 256 * 1024 * 1024
+LOCAL_ARTIFACT_EXTENSIONS = {
+    ".avif",
+    ".bmp",
+    ".doc",
+    ".docx",
+    ".gif",
+    ".htm",
+    ".html",
+    ".jpeg",
+    ".jpg",
+    ".m4v",
+    ".markdown",
+    ".md",
+    ".mov",
+    ".mp4",
+    ".pdf",
+    ".png",
+    ".ppt",
+    ".pptx",
+    ".webm",
+    ".webp",
+    ".zip",
+}
 SYSTEM_API_BASE_URL = os.environ.get("NAS_SYSTEM_API_BASE_URL", "http://nas-host-gateway:3000").rstrip("/")
 APP_MANIFEST_PATH = Path(os.environ.get("NAS_HERMES_APP_MANIFEST_PATH", "/opt/nas/hermes-app-manifest.json"))
 NAS_RUNTIME_INSTRUCTION = (
@@ -56,6 +89,10 @@ NAS_RUNTIME_INSTRUCTION = (
     "for an approved source instead of silently using the blocked service. "
     "When web search is needed and no user-specified search engine is provided, "
     "use Baidu as the default search engine at https://www.baidu.com/s?wd=. "
+    "For slow runtime operations such as Hermes skill installation from Git, "
+    "repository cloning, dependency installation, or package downloads, use "
+    "nas_enqueue_runtime_job and nas_get_runtime_job. Do not run those slow "
+    "operations synchronously inside the main agent turn. "
     "Do not present /workspace paths, local container paths, or job IDs as final "
     "deliverables. After a nas_capabilities tool returns a generated artifact or "
     "draft file, summarize that the draft is ready for preview, download, and "
@@ -83,19 +120,48 @@ class AdapterStatus:
     UPSTREAM_ERROR = 4
 
 
+class RuntimeBusyError(RuntimeError):
+    pass
+
+
+class HermesAnswerStatus:
+    OK = 0
+    UPSTREAM_BUSY = 1
+
+
 class CapabilityKind:
     TOOL = 1
     SKILL = 2
     SKILL_SOURCE = 3
 
 
+class RuntimeJobKind:
+    HERMES_GIT_SKILL_INSTALL = 1
+
+
+class RuntimeJobStatus:
+    QUEUED = 1
+    RUNNING = 2
+    SUCCEEDED = 3
+    FAILED = 4
+
+
 session_lock = threading.Lock()
 bridge_context_lock = threading.Lock()
+runtime_job_lock = threading.Lock()
+runtime_job_condition = threading.Condition(runtime_job_lock)
 bridge_contexts: dict[str, dict[str, Any]] = {}
+hermes_command_semaphore = threading.BoundedSemaphore(HERMES_COMMAND_MAX_CONCURRENCY)
+user_run_lock = threading.Lock()
+user_run_semaphores: dict[str, threading.BoundedSemaphore] = {}
 
 
 def session_store_path() -> Path:
     return Path(os.environ.get("HERMES_HOME", "/opt/data")) / "adapter-sessions.json"
+
+
+def runtime_job_store_path() -> Path:
+    return base_hermes_home() / "adapter-runtime-jobs.json"
 
 
 def base_hermes_home() -> Path:
@@ -118,6 +184,20 @@ def normalize_session_id(value: Any) -> str:
 def normalize_owner_id(value: Any) -> str:
     owner_id = normalize_session_id(value)
     return owner_id or "default"
+
+
+def user_run_key(owner_id: str) -> str:
+    return normalize_owner_id(owner_id)
+
+
+def user_run_semaphore(owner_id: str) -> threading.BoundedSemaphore:
+    key = user_run_key(owner_id)
+    with user_run_lock:
+        semaphore = user_run_semaphores.get(key)
+        if semaphore is None:
+            semaphore = threading.BoundedSemaphore(HERMES_USER_RUN_MAX_CONCURRENCY)
+            user_run_semaphores[key] = semaphore
+        return semaphore
 
 
 def session_store_key(owner_id: str, session_id: str) -> str:
@@ -249,7 +329,20 @@ def session_owner_from_request(payload: dict[str, Any], headers: Any) -> str:
     explicit = normalize_owner_id(headers.get("X-Hermes-Owner-Id", ""))
     if explicit != "default":
         return explicit
-    return normalize_owner_id(headers.get("X-Hermes-Client-Id", ""))
+    explicit = normalize_owner_id(headers.get("X-Hermes-Client-Id", ""))
+    if explicit != "default":
+        return explicit
+    token_claims = jwt_claims_from_authorization(
+        normalize_user_authorization(str(headers.get("X-Nas-User-Authorization", "") or ""))
+    )
+    explicit = normalize_owner_id(
+        headers.get("X-Ng-User-Id", "")
+        or headers.get("X-NAS-User-Id", "")
+        or token_claims.get("userId")
+        or token_claims.get("sub")
+        or ""
+    )
+    return explicit
 
 
 def query_owner_id(parsed: Any) -> str:
@@ -356,6 +449,268 @@ def get_session(owner_id: str, session_id: str) -> dict[str, Any] | None:
             "updated_at": int(raw_session.get("updated_at") or 0),
             "messages": messages,
         }
+
+
+def read_runtime_job_store() -> dict[str, Any]:
+    path = runtime_job_store_path()
+    if not path.exists():
+        return {"schema_version": 1, "jobs": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"schema_version": 1, "jobs": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), dict):
+        return {"schema_version": 1, "jobs": {}}
+    return data
+
+
+def write_runtime_job_store(data: dict[str, Any]) -> None:
+    path = runtime_job_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(path)
+
+
+def public_runtime_job(job: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(job.get("id") or ""),
+        "kind": int(job.get("kind") or 0),
+        "status": int(job.get("status") or 0),
+        "ownerId": str(job.get("ownerId") or ""),
+        "createdAt": int(job.get("createdAt") or 0),
+        "updatedAt": int(job.get("updatedAt") or 0),
+        "message": str(job.get("message") or ""),
+        "result": job.get("result") if isinstance(job.get("result"), dict) else None,
+        "error": str(job.get("error") or ""),
+    }
+
+
+def runtime_job_by_id(job_id: str) -> dict[str, Any] | None:
+    normalized = normalize_session_id(job_id)
+    if not normalized:
+        return None
+    with runtime_job_lock:
+        job = read_runtime_job_store()["jobs"].get(normalized)
+        return public_runtime_job(job) if isinstance(job, dict) else None
+
+
+def list_runtime_jobs(owner_id: str) -> list[dict[str, Any]]:
+    with runtime_job_lock:
+        jobs = [
+            public_runtime_job(job)
+            for job in read_runtime_job_store()["jobs"].values()
+            if isinstance(job, dict) and normalize_owner_id(job.get("ownerId")) == normalize_owner_id(owner_id)
+        ]
+    jobs.sort(key=lambda item: int(item.get("createdAt") or 0), reverse=True)
+    return jobs[:100]
+
+
+def update_runtime_job(job_id: str, fields: dict[str, Any]) -> None:
+    with runtime_job_condition:
+        store = read_runtime_job_store()
+        job = store["jobs"].get(job_id)
+        if not isinstance(job, dict):
+            return
+        job.update(fields)
+        job["updatedAt"] = int(time.time())
+        store["jobs"][job_id] = job
+        write_runtime_job_store(store)
+        runtime_job_condition.notify_all()
+
+
+def enqueue_runtime_job(request_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    context = bridge_context(request_id)
+    if context is None:
+        raise PermissionError("runtime job bridge context is missing or expired")
+    kind = int(payload.get("kind") or 0)
+    if kind != RuntimeJobKind.HERMES_GIT_SKILL_INSTALL:
+        raise ValueError("unsupported runtime job kind")
+    owner_id = normalize_owner_id(context.get("user_id"))
+    now = int(time.time())
+    job_id = f"rj_{uuid.uuid4().hex}"
+    job = {
+        "id": job_id,
+        "kind": kind,
+        "status": RuntimeJobStatus.QUEUED,
+        "ownerId": owner_id,
+        "createdAt": now,
+        "updatedAt": now,
+        "message": "runtime job queued",
+        "args": payload.get("args") if isinstance(payload.get("args"), dict) else {},
+    }
+    with runtime_job_condition:
+        store = read_runtime_job_store()
+        store["jobs"][job_id] = job
+        write_runtime_job_store(store)
+        runtime_job_condition.notify_all()
+    public_job = public_runtime_job(job)
+    remember_runtime_job_result(request_id, public_job)
+    log_adapter("runtime_job_enqueued", request_id=request_id, job_id=job_id, kind=kind, owner_id=owner_id)
+    return public_job
+
+
+def next_runtime_job_id() -> str:
+    store = read_runtime_job_store()
+    candidates = [
+        job for job in store["jobs"].values()
+        if isinstance(job, dict) and int(job.get("status") or 0) == RuntimeJobStatus.QUEUED
+    ]
+    candidates.sort(key=lambda item: int(item.get("createdAt") or 0))
+    if not candidates:
+        return ""
+    return str(candidates[0].get("id") or "")
+
+
+def github_tree_source(source_url: str, args: dict[str, Any]) -> tuple[str, str, str]:
+    explicit_repo = str(args.get("repoUrl") or "").strip()
+    explicit_ref = str(args.get("ref") or "").strip()
+    explicit_path = str(args.get("path") or "").strip().strip("/")
+    if explicit_repo:
+        return explicit_repo, explicit_ref, explicit_path
+    parsed = urlparse(source_url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("Git skill source URL must use http or https")
+    if parsed.netloc.casefold() != "github.com":
+        return source_url, explicit_ref, explicit_path
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) >= 5 and parts[2] == "tree":
+        repo_url = f"https://github.com/{parts[0]}/{parts[1]}.git"
+        return repo_url, explicit_ref or parts[3], explicit_path or "/".join(parts[4:])
+    if len(parts) >= 2:
+        repo_url = f"https://github.com/{parts[0]}/{parts[1].removesuffix('.git')}.git"
+        return repo_url, explicit_ref, explicit_path
+    raise ValueError("GitHub URL must include owner and repository")
+
+
+def assert_git_url_allowed(repo_url: str) -> None:
+    parsed = urlparse(repo_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Git repository URL must use http or https")
+
+
+def skill_tree_totals(root: Path) -> tuple[int, int]:
+    file_count = 0
+    byte_count = 0
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in {".git", "node_modules", "__pycache__", ".cache"}]
+        for file_name in files:
+            file_path = Path(current) / file_name
+            try:
+                stat = file_path.stat()
+            except Exception:
+                continue
+            if not stat.st_size:
+                continue
+            file_count += 1
+            byte_count += stat.st_size
+            if file_count > RUNTIME_JOB_MAX_SKILL_FILES or byte_count > RUNTIME_JOB_MAX_SKILL_BYTES:
+                return file_count, byte_count
+    return file_count, byte_count
+
+
+def install_git_skills(args: dict[str, Any]) -> dict[str, Any]:
+    source_url = str(args.get("sourceUrl") or args.get("url") or "").strip()
+    if not source_url and not args.get("repoUrl"):
+        raise ValueError("sourceUrl or repoUrl is required")
+    repo_url, ref, tree_path = github_tree_source(source_url, args)
+    assert_git_url_allowed(repo_url)
+    installed: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="hermes-runtime-job-", dir="/tmp") as temp_dir:
+        repo_dir = Path(temp_dir) / "repo"
+        command = ["git", "clone", "--depth", "1"]
+        if ref:
+            command.extend(["--branch", ref])
+        command.extend([repo_url, str(repo_dir)])
+        completed = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=RUNTIME_JOB_GIT_TIMEOUT_SECONDS,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "git clone failed")
+        source_root = (repo_dir / tree_path).resolve() if tree_path else repo_dir.resolve()
+        if not path_inside_root(source_root, repo_dir):
+            raise ValueError("skill source path is outside repository")
+        if not source_root.exists() or not source_root.is_dir():
+            raise ValueError("skill source path does not exist")
+        file_count, byte_count = skill_tree_totals(source_root)
+        if file_count > RUNTIME_JOB_MAX_SKILL_FILES or byte_count > RUNTIME_JOB_MAX_SKILL_BYTES:
+            raise ValueError("skill source exceeds runtime job limits")
+        skill_dirs = sorted(path.parent for path in source_root.glob("**/SKILL.md") if path.is_file())
+        if not skill_dirs:
+            raise ValueError("skill source did not contain a SKILL.md")
+        target_root = base_hermes_home() / "skills"
+        target_root.mkdir(parents=True, exist_ok=True)
+        for skill_dir in skill_dirs:
+            skill_name = normalize_session_id(skill_dir.name)
+            if not skill_name:
+                continue
+            target = target_root / skill_name
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(skill_dir, target, symlinks=False)
+            installed.append(skill_name)
+    return {
+        "installedSkills": sorted(dict.fromkeys(installed)),
+        "count": len(set(installed)),
+    }
+
+
+def execute_runtime_job(job_id: str) -> None:
+    update_runtime_job(job_id, {"status": RuntimeJobStatus.RUNNING, "message": "runtime job running"})
+    with runtime_job_lock:
+        job = read_runtime_job_store()["jobs"].get(job_id)
+    if not isinstance(job, dict):
+        return
+    try:
+        kind = int(job.get("kind") or 0)
+        args = job.get("args") if isinstance(job.get("args"), dict) else {}
+        if kind == RuntimeJobKind.HERMES_GIT_SKILL_INSTALL:
+            result = install_git_skills(args)
+        else:
+            raise ValueError("unsupported runtime job kind")
+        update_runtime_job(job_id, {
+            "status": RuntimeJobStatus.SUCCEEDED,
+            "message": "runtime job succeeded",
+            "result": result,
+            "error": "",
+        })
+        log_adapter("runtime_job_succeeded", job_id=job_id, kind=kind)
+    except Exception as exc:
+        update_runtime_job(job_id, {
+            "status": RuntimeJobStatus.FAILED,
+            "message": "runtime job failed",
+            "error": str(exc),
+        })
+        log_adapter("runtime_job_failed", job_id=job_id, error_type=type(exc).__name__)
+
+
+def runtime_job_worker_loop() -> None:
+    while True:
+        with runtime_job_condition:
+            job_id = next_runtime_job_id()
+            if not job_id:
+                runtime_job_condition.wait(timeout=RUNTIME_JOB_WORKER_POLL_SECONDS)
+                continue
+        execute_runtime_job(job_id)
+
+
+def start_runtime_job_worker() -> None:
+    with runtime_job_condition:
+        store = read_runtime_job_store()
+        changed = False
+        for job in store["jobs"].values():
+            if isinstance(job, dict) and int(job.get("status") or 0) == RuntimeJobStatus.RUNNING:
+                job["status"] = RuntimeJobStatus.QUEUED
+                job["updatedAt"] = int(time.time())
+                changed = True
+        if changed:
+            write_runtime_job_store(store)
+    worker = threading.Thread(target=runtime_job_worker_loop, name="runtime-job-worker", daemon=True)
+    worker.start()
 
 
 def clean_bridge_contexts(now: float | None = None) -> None:
@@ -476,6 +831,44 @@ def bridge_context(request_id: str) -> dict[str, Any] | None:
         return dict(context)
 
 
+def add_bridge_auth_headers(request: Request, context: dict[str, Any], method: str, path: str) -> bool:
+    cookie = str(context.get("cookie") or "")
+    authorization = str(context.get("authorization") or "")
+    gateway_secret = str(os.environ.get("GATEWAY_DEVICE_PROXY_SHARED_SECRET", "") or "")
+    user_id = str(context.get("user_id") or "").strip()
+    device_id = str(context.get("device_id") or "hermes-runtime").strip()
+    use_gateway_identity = bool(gateway_secret and user_id and device_id)
+    if use_gateway_identity:
+        timestamp = str(int(time.time() * 1000))
+        nonce = uuid.uuid4().hex
+        sig_base = f"{device_id}|{timestamp}|{nonce}|{method}|{path}"
+        signature = hmac.new(
+            gateway_secret.encode("utf-8"),
+            sig_base.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        request.add_header("X-Ng-Device-Id", device_id)
+        request.add_header("X-Ng-User-Id", user_id)
+        request.add_header("X-Ng-Gateway-Proxy", "1")
+        request.add_header("X-Ng-Gateway-Ts", timestamp)
+        request.add_header("X-Ng-Gateway-Nonce", nonce)
+        request.add_header("X-Ng-Gateway-Sig", signature)
+        for source_key, target_key in (
+            ("user_role", "X-Ng-User-Role"),
+            ("user_capabilities", "X-Ng-User-Capabilities"),
+            ("user_scopes", "X-Ng-User-Scopes"),
+        ):
+            value = str(context.get(source_key) or "").strip()
+            if value:
+                request.add_header(target_key, value)
+        return True
+    if cookie:
+        request.add_header("Cookie", cookie)
+    if authorization:
+        request.add_header("Authorization", authorization)
+    return False
+
+
 def response_payload(status: int, message: str) -> dict[str, Any]:
     if status == AdapterStatus.OK:
         return {"status": "ok", "message": message}
@@ -519,6 +912,192 @@ def generated_artifact_items(result: dict[str, Any]) -> list[dict[str, Any]]:
     return deduped
 
 
+def is_local_artifact_path(path: Path) -> bool:
+    return path.suffix.lower() in LOCAL_ARTIFACT_EXTENSIONS
+
+
+def path_inside_root(path_value: Path, root: Path) -> bool:
+    try:
+        path_value.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+    except Exception:
+        return False
+
+
+def artifact_scan_roots(hermes_home: Path) -> list[tuple[Path, int]]:
+    workspace = Path(os.environ.get("NAS_HERMES_WORKSPACE_DIR", "/workspace"))
+    base_home = base_hermes_home()
+    roots: list[tuple[Path, int]] = [
+        (workspace, LOCAL_ARTIFACT_RUNTIME_MAX_DEPTH),
+        (hermes_home, LOCAL_ARTIFACT_RUNTIME_MAX_DEPTH),
+        (base_home, LOCAL_ARTIFACT_BASE_HOME_MAX_DEPTH),
+    ]
+    deduped: list[tuple[Path, int]] = []
+    seen: set[str] = set()
+    for root, depth in roots:
+        try:
+            key = str(root.resolve())
+        except Exception:
+            key = str(root)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append((root, depth))
+    return deduped
+
+
+def collect_local_artifact_paths(hermes_home: Path, since: float) -> list[Path]:
+    cutoff = since - LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS
+    collected: list[Path] = []
+    seen: set[str] = set()
+    total_bytes = 0
+    for root, max_depth in artifact_scan_roots(hermes_home):
+        if not root.exists() or not root.is_dir():
+            continue
+        root_resolved = root.resolve()
+        for current, dirs, files in os.walk(root_resolved):
+            current_path = Path(current)
+            try:
+                depth = len(current_path.relative_to(root_resolved).parts)
+            except Exception:
+                dirs[:] = []
+                continue
+            if depth >= max_depth:
+                dirs[:] = []
+            dirs[:] = [
+                name for name in dirs
+                if name not in {".git", "node_modules", "__pycache__", ".cache", ".venv", "venv"}
+            ]
+            for file_name in files:
+                file_path = current_path / file_name
+                if not is_local_artifact_path(file_path):
+                    continue
+                if not path_inside_root(file_path, root_resolved):
+                    continue
+                try:
+                    stat = file_path.stat()
+                except Exception:
+                    continue
+                if not stat.st_size or stat.st_mtime < cutoff:
+                    continue
+                next_total = total_bytes + stat.st_size
+                if next_total > LOCAL_ARTIFACT_MAX_TOTAL_BYTES:
+                    log_adapter(
+                        "local_artifact_scan_limit_reached",
+                        root=str(root_resolved),
+                        max_total_bytes=LOCAL_ARTIFACT_MAX_TOTAL_BYTES,
+                    )
+                    return collected
+                key = str(file_path.resolve())
+                if key in seen:
+                    continue
+                seen.add(key)
+                collected.append(file_path)
+                total_bytes = next_total
+                if len(collected) >= LOCAL_ARTIFACT_MAX_FILES:
+                    return collected
+    return collected
+
+
+def draft_file_from_artifact_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": item.get("name"),
+        "label": item.get("label"),
+        "kind": item.get("kind"),
+        "mimeType": item.get("mimeType"),
+        "size": item.get("size"),
+        "previewUrl": item.get("previewUrl"),
+        "downloadUrl": item.get("downloadUrl"),
+        "saveUrl": item.get("saveUrl"),
+    }
+
+
+def import_local_artifact(request_id: str, file_path: Path) -> dict[str, Any] | None:
+    context = bridge_context(request_id)
+    if context is None:
+        return None
+    path = "/api/generated-artifacts/runtime-import"
+    url = f"{SYSTEM_API_BASE_URL}{path}"
+    content = file_path.read_bytes()
+    payload = {
+        "filename": file_path.name,
+        "label": file_path.name,
+        "contentBase64": base64.b64encode(content).decode("ascii"),
+    }
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        method="POST",
+    )
+    request.add_header("Content-Type", JSON_CONTENT_TYPE)
+    add_bridge_auth_headers(request, context, "POST", path)
+    try:
+        with urlopen(request, timeout=120) as response:
+            response_body = response.read().decode("utf-8")
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        log_adapter(
+            "local_artifact_import_http_error",
+            request_id=request_id,
+            path=str(file_path),
+            status=exc.code,
+            body_preview=body[:240],
+        )
+        return None
+    except Exception as exc:
+        log_adapter(
+            "local_artifact_import_error",
+            request_id=request_id,
+            path=str(file_path),
+            error_type=type(exc).__name__,
+        )
+        return None
+    data = json.loads(response_body or "{}")
+    return data if isinstance(data, dict) else None
+
+
+def import_local_artifacts(request_id: str, hermes_home: Path, since: float) -> list[Path]:
+    paths = collect_local_artifact_paths(hermes_home, since)
+    items: list[dict[str, Any]] = []
+    imported_paths: list[Path] = []
+    for file_path in paths:
+        data = import_local_artifact(request_id, file_path)
+        result = capability_result_payload(data or {})
+        result_items = generated_artifact_items(result) if isinstance(result, dict) else []
+        if not result_items:
+            continue
+        items.extend(result_items)
+        imported_paths.append(file_path)
+    if not items:
+        return []
+    result: dict[str, Any] = {
+        "success": True,
+        "generatedArtifacts": {
+            "message": "Hermes 运行时产物已生成草稿，可先预览或下载，满意后再保存到文件管理。",
+            "items": items,
+        },
+    }
+    if len(items) == 1:
+        result["draftFile"] = draft_file_from_artifact_item(items[0])
+    remember_tool_result(request_id, "hermes_runtime_artifacts", result)
+    log_adapter(
+        "local_artifacts_imported",
+        request_id=request_id,
+        count=len(items),
+    )
+    return imported_paths
+
+
+def remove_imported_local_paths(answer: str, paths: list[Path]) -> str:
+    cleaned = str(answer or "")
+    for file_path in paths:
+        for value in {str(file_path), f"`{file_path}`"}:
+            cleaned = cleaned.replace(value, "")
+    return cleaned.strip()
+
+
 def remember_tool_result(request_id: str, capability_id: str, data: dict[str, Any]) -> None:
     result = capability_result_payload(data)
     if not isinstance(result, dict):
@@ -537,6 +1116,27 @@ def remember_tool_result(request_id: str, capability_id: str, data: dict[str, An
         results.append({
             "toolName": str(capability_id or "runtime-capability"),
             "result": result,
+        })
+
+
+def remember_runtime_job_result(request_id: str, job: dict[str, Any]) -> None:
+    if not job:
+        return
+    with bridge_context_lock:
+        context = bridge_contexts.get(normalize_session_id(request_id))
+        if not context:
+            return
+        results = context.get("tool_results")
+        if not isinstance(results, list):
+            results = []
+            context["tool_results"] = results
+        results.append({
+            "toolName": "hermes_runtime_job",
+            "result": {
+                "success": True,
+                "runtimeJob": job,
+                "message": "运行时任务已加入队列，可在后台继续处理。",
+            },
         })
 
 
@@ -672,331 +1272,6 @@ def render_prompt(messages: list[dict[str, str]]) -> str:
     return "\n\n".join(rendered_messages)
 
 
-def latest_user_content(messages: list[dict[str, str]]) -> str:
-    for message in reversed(messages):
-        if message["role"] == "user":
-            return message["content"]
-    return ""
-
-
-class DirectArtifactKind:
-    IMAGE = "generateImage"
-    WORD = "generateWord"
-    PDF = "generatePdf"
-    PPT = "generatePpt"
-    EXCEL = "generateExcel"
-
-
-DIRECT_ARTIFACT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (DirectArtifactKind.PPT, ("ppt", "pptx", "powerpoint", "slide deck", "slides", "幻灯片", "演示文稿")),
-    (DirectArtifactKind.WORD, ("word", "docx")),
-    (DirectArtifactKind.PDF, ("pdf",)),
-    (DirectArtifactKind.EXCEL, ("excel", "xlsx", "spreadsheet", "表格")),
-    (DirectArtifactKind.IMAGE, ("生成图片", "生成一张", "画一张", "图片生成", "画图", "出图")),
-)
-
-DIRECT_ARTIFACT_CREATE_WORDS = (
-    "生成",
-    "创建",
-    "制作",
-    "做一份",
-    "做一个",
-    "安排",
-    "画",
-    "绘制",
-    "出图",
-    "create",
-    "generate",
-    "make",
-    "build",
-)
-
-
-def direct_artifact_kind_from_text(text: str) -> str:
-    content = str(text or "").strip()
-    if not content:
-        return ""
-    lowered = content.lower()
-    if not any(word in lowered for word in DIRECT_ARTIFACT_CREATE_WORDS):
-        return ""
-    for kind, keywords in DIRECT_ARTIFACT_KEYWORDS:
-        if kind != DirectArtifactKind.IMAGE:
-            continue
-        if any(keyword in lowered for keyword in keywords):
-            return kind
-    return ""
-
-
-def direct_artifact_title(text: str, kind: str) -> str:
-    content = " ".join(str(text or "").strip().split())
-    title = content
-    for _, keywords in DIRECT_ARTIFACT_KEYWORDS:
-        for keyword in keywords:
-            title = remove_text_fragment(title, keyword)
-    for word in DIRECT_ARTIFACT_CREATE_WORDS:
-        title = remove_text_fragment(title, word)
-    for word in ("给我", "帮我", "请", "一个", "一份", "一张", "做成", "整理成"):
-        title = remove_text_fragment(title, word)
-    title = title.strip(" ，,。；;：:")
-    if title:
-        return title[:48]
-    if content:
-        return content[:48]
-    if kind == DirectArtifactKind.PPT:
-        return "NexusGen 演示文稿"
-    if kind == DirectArtifactKind.EXCEL:
-        return "NexusGen 表格"
-    if kind == DirectArtifactKind.IMAGE:
-        return "NexusGen 图片"
-    return "NexusGen 文档"
-
-
-def remove_text_fragment(text: str, fragment: str) -> str:
-    output = str(text or "")
-    needle = str(fragment or "")
-    if not needle:
-        return output
-    lowered_output = output.lower()
-    lowered_needle = needle.lower()
-    while True:
-        index = lowered_output.find(lowered_needle)
-        if index < 0:
-            return output
-        output = output[:index] + output[index + len(needle):]
-        lowered_output = output.lower()
-
-
-def direct_artifact_arguments(text: str, kind: str) -> dict[str, Any]:
-    title = direct_artifact_title(text, kind)
-    if kind == DirectArtifactKind.IMAGE:
-        return {"prompt": text}
-    if kind == DirectArtifactKind.PPT:
-        return {
-            "title": title,
-            "subject": text,
-            "slides": [
-                {
-                    "title": title,
-                    "bullets": [
-                        text,
-                        "请围绕主题生成结构化内容。",
-                    ],
-                }
-            ],
-        }
-    if kind == DirectArtifactKind.EXCEL:
-        return {
-            "title": title,
-            "sheets": [
-                {
-                    "name": "Sheet1",
-                    "columns": ["主题", "说明"],
-                    "rows": [[title, text]],
-                }
-            ],
-        }
-    return {
-        "title": title,
-        "content": text,
-        "sections": [
-            {
-                "heading": title,
-                "content": text,
-            }
-        ],
-    }
-
-
-def artifact_ready_answer(kind: str, result: dict[str, Any]) -> str:
-    message = str(result.get("message") or "").strip()
-    draft_file = result.get("draftFile")
-    name = ""
-    if isinstance(draft_file, dict):
-        name = str(draft_file.get("name") or draft_file.get("label") or "").strip()
-    if kind == DirectArtifactKind.IMAGE:
-        return message or "图片草稿已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
-    if name:
-        return f"{name} 已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
-    return message or "草稿已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
-
-
-def maybe_handle_direct_artifact_generation(
-    messages: list[dict[str, str]],
-    request_id: str,
-) -> str | None:
-    user_text = latest_user_content(messages)
-    kind = direct_artifact_kind_from_text(user_text)
-    if not kind:
-        return None
-    arguments = direct_artifact_arguments(user_text, kind)
-    result_data = invoke_runtime_capability(request_id, kind, {"arguments": arguments})
-    remember_tool_result(request_id, kind, result_data)
-    result = capability_result_payload(result_data)
-    if isinstance(result, dict) and result.get("success") is False:
-        failure = str(result.get("message") or result.get("error") or "").strip()
-        return failure or "NexusGen 生成能力调用失败。"
-    if isinstance(result, dict):
-        return artifact_ready_answer(kind, result)
-    return "草稿已生成，可在 NexusGen 中预览、下载，并由用户手动保存。"
-
-
-def extract_first_url(text: str) -> str:
-    starts = [index for prefix in ("https://", "http://") if (index := text.find(prefix)) >= 0]
-    if not starts:
-        return ""
-    start = min(starts)
-    allowed = set(":/?#[]@!$&'()*+,;=%-._~")
-    end = start
-    while end < len(text):
-        ch = text[end]
-        if ch.isspace() or (ord(ch) >= 128) or not (ch.isalnum() or ch in allowed):
-            break
-        end += 1
-    return text[start:end].strip()
-
-
-def github_tree_request_from_text(text: str) -> dict[str, str] | None:
-    lowered = text.casefold()
-    if not (("安装" in text or "install" in lowered) and "skill" in lowered):
-        return None
-    url = extract_first_url(text)
-    if not url:
-        return None
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or parsed.netloc.casefold() != "github.com":
-        return None
-    parts = [part for part in parsed.path.split("/") if part]
-    if len(parts) < 5 or parts[2] != "tree":
-        return None
-    owner, repo, branch = parts[0], parts[1], parts[3]
-    tree_path = "/".join(parts[4:])
-    if not owner or not repo or not branch or not tree_path:
-        return None
-    return {
-        "url": url,
-        "owner": owner,
-        "repo": repo,
-        "branch": branch,
-        "tree_path": tree_path.strip("/"),
-    }
-
-
-def mirrored_github_url(url: str) -> str:
-    base = str(os.environ.get("HERMES_GITHUB_MIRROR_BASE_URL", "") or "").strip()
-    github_prefix = "https://github.com/"
-    if not base or not url.startswith(github_prefix):
-        return url
-    return f"{base.rstrip('/')}/{url[len(github_prefix):]}"
-
-
-def read_limited_url(url: str, max_bytes: int) -> bytes:
-    request = Request(url, headers={"User-Agent": "nas-hermes-skill-installer/1"})
-    chunks: list[bytes] = []
-    total = 0
-    with urlopen(request, timeout=120) as response:
-        while True:
-            chunk = response.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise RuntimeError(f"GitHub archive exceeds {max_bytes} bytes")
-            chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def safe_zip_member_path(root: Path, relative_name: str) -> Path:
-    target = root / relative_name
-    resolved_root = root.resolve()
-    resolved_target = target.resolve()
-    if resolved_root != resolved_target and resolved_root not in resolved_target.parents:
-        raise RuntimeError("GitHub archive contains an unsafe path")
-    return target
-
-
-def install_skill_tree_from_github(
-    request: dict[str, str],
-    owner_id: str,
-    session_id: str,
-) -> str:
-    owner = request["owner"]
-    repo = request["repo"]
-    branch = request["branch"]
-    tree_path = request["tree_path"]
-    archive_url = mirrored_github_url(f"https://github.com/{owner}/{repo}/archive/refs/heads/{branch}.zip")
-    archive_bytes = read_limited_url(archive_url, GITHUB_SKILL_ARCHIVE_MAX_BYTES)
-
-    installed_names: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="hermes-github-skills-", dir="/tmp") as temp_dir:
-        temp_root = Path(temp_dir)
-        extract_root = temp_root / "extract"
-        extract_root.mkdir(parents=True, exist_ok=True)
-        prefix_parts = 1 + len([part for part in tree_path.split("/") if part])
-        extracted_bytes = 0
-        extracted_files = 0
-        with zipfile.ZipFile(temp_root / "archive.zip", "w") as placeholder:
-            pass
-        archive_path = temp_root / "archive.zip"
-        archive_path.write_bytes(archive_bytes)
-        with zipfile.ZipFile(archive_path) as archive:
-            for member in archive.infolist():
-                if member.is_dir():
-                    continue
-                parts = [part for part in member.filename.split("/") if part]
-                if len(parts) <= prefix_parts:
-                    continue
-                if "/".join(parts[1:prefix_parts]) != tree_path:
-                    continue
-                extracted_files += 1
-                extracted_bytes += int(member.file_size or 0)
-                if extracted_files > GITHUB_SKILL_MAX_FILES:
-                    raise RuntimeError("GitHub skill tree contains too many files")
-                if extracted_bytes > GITHUB_SKILL_MAX_EXTRACTED_BYTES:
-                    raise RuntimeError("GitHub skill tree extracted content is too large")
-                relative_name = "/".join(parts[prefix_parts:])
-                target = safe_zip_member_path(extract_root, relative_name)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(member) as source, target.open("wb") as output:
-                    shutil.copyfileobj(source, output)
-
-        skill_dirs = sorted(path.parent for path in extract_root.glob("*/SKILL.md") if path.is_file())
-        if not skill_dirs:
-            raise RuntimeError("GitHub tree did not contain skill directories with SKILL.md")
-
-        target_homes = [base_hermes_home()]
-        if session_id:
-            session_home = persistent_hermes_home(owner_id, session_id)
-            if session_home not in target_homes:
-                target_homes.append(session_home)
-        for skill_dir in skill_dirs:
-            skill_name = skill_dir.name
-            installed_names.append(skill_name)
-            for home in target_homes:
-                target = home / "skills" / skill_name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.exists():
-                    shutil.rmtree(target)
-                shutil.copytree(skill_dir, target, symlinks=False)
-
-    unique_names = sorted(dict.fromkeys(installed_names))
-    joined = "、".join(unique_names)
-    return (
-        f"{owner}/{repo} skills 已经安装完成。"
-        f"当前 GitHub tree 目录实际包含 {len(unique_names)} 个 skill：{joined}。"
-    )
-
-
-def maybe_handle_direct_skill_install(
-    messages: list[dict[str, str]],
-    owner_id: str,
-    session_id: str,
-) -> str | None:
-    request = github_tree_request_from_text(latest_user_content(messages))
-    if request is None:
-        return None
-    return install_skill_tree_from_github(request, owner_id, session_id)
-
-
 def invoke_runtime_capability(
     request_id: str,
     capability_id: str,
@@ -1012,39 +1287,7 @@ def invoke_runtime_capability(
     request_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = Request(url, data=request_body, method="POST")
     request.add_header("Content-Type", JSON_CONTENT_TYPE)
-    cookie = str(context.get("cookie") or "")
-    authorization = str(context.get("authorization") or "")
-    gateway_secret = str(os.environ.get("GATEWAY_DEVICE_PROXY_SHARED_SECRET", "") or "")
-    user_id = str(context.get("user_id") or "").strip()
-    device_id = str(context.get("device_id") or "hermes-runtime").strip()
-    use_gateway_identity = bool(gateway_secret and user_id and device_id)
-    if use_gateway_identity:
-        timestamp = str(int(time.time() * 1000))
-        nonce = uuid.uuid4().hex
-        sig_base = f"{device_id}|{timestamp}|{nonce}|POST|{path}"
-        signature = hmac.new(
-            gateway_secret.encode("utf-8"),
-            sig_base.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-        request.add_header("X-Ng-Device-Id", device_id)
-        request.add_header("X-Ng-User-Id", user_id)
-        request.add_header("X-Ng-Gateway-Proxy", "1")
-        request.add_header("X-Ng-Gateway-Ts", timestamp)
-        request.add_header("X-Ng-Gateway-Nonce", nonce)
-        request.add_header("X-Ng-Gateway-Sig", signature)
-        for source_key, target_key in (
-            ("user_role", "X-Ng-User-Role"),
-            ("user_capabilities", "X-Ng-User-Capabilities"),
-            ("user_scopes", "X-Ng-User-Scopes"),
-        ):
-            value = str(context.get(source_key) or "").strip()
-            if value:
-                request.add_header(target_key, value)
-    if cookie and not use_gateway_identity:
-        request.add_header("Cookie", cookie)
-    if authorization and not use_gateway_identity:
-        request.add_header("Authorization", authorization)
+    add_bridge_auth_headers(request, context, "POST", path)
     try:
         with urlopen(request, timeout=600) as response:
             response_body = response.read().decode("utf-8")
@@ -1072,41 +1315,132 @@ def invoke_runtime_capability(
     return data
 
 
+def classify_hermes_answer(answer: str) -> int:
+    normalized = answer.lower()
+    if "api call failed" in normalized and "http 429" in normalized:
+        return HermesAnswerStatus.UPSTREAM_BUSY
+    if "upstream http 429" in normalized:
+        return HermesAnswerStatus.UPSTREAM_BUSY
+    return HermesAnswerStatus.OK
+
+
 def run_hermes(prompt: str, owner_id: str, session_id: str, request_id: str) -> str:
+    queued_at = time.time()
+    user_semaphore = user_run_semaphore(owner_id)
+    user_slot_acquired = False
+    global_slot_acquired = False
+    if not user_semaphore.acquire(timeout=HERMES_USER_RUN_BUSY_WAIT_SECONDS):
+        log_adapter(
+            "hermes_user_run_busy",
+            request_id=request_id,
+            owner_id=user_run_key(owner_id),
+            busy_wait_seconds=HERMES_USER_RUN_BUSY_WAIT_SECONDS,
+        )
+        raise RuntimeBusyError("A Hermes run is already active for this user; please retry after it finishes.")
+    user_slot_acquired = True
     temp_home: tempfile.TemporaryDirectory[str] | None = None
-    if session_id:
-        hermes_home = persistent_hermes_home(owner_id, session_id)
-    else:
-        temp_home = transient_hermes_home()
-        hermes_home = Path(temp_home.name)
-    env = os.environ.copy()
-    env["HERMES_HOME"] = str(hermes_home)
-    env["NAS_BRIDGE_REQUEST_ID"] = request_id
-    env.pop("API_SERVER_KEY", None)
-    command = [
-        "/opt/hermes/.venv/bin/hermes",
-        "-z",
-        prompt,
-        "--accept-hooks",
-    ]
+    process: subprocess.Popen[str] | None = None
+    started_at = queued_at
+    artifact_scan_since = queued_at
     try:
-        completed = subprocess.run(
+        if not hermes_command_semaphore.acquire(timeout=HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS):
+            log_adapter(
+                "hermes_command_queue_timeout",
+                request_id=request_id,
+                queue_timeout_seconds=HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS,
+            )
+            raise RuntimeBusyError("Hermes runtime is busy; please retry after the current task finishes.")
+        global_slot_acquired = True
+        started_at = time.time()
+        artifact_scan_since = started_at
+        if session_id:
+            hermes_home = persistent_hermes_home(owner_id, session_id)
+        else:
+            temp_home = transient_hermes_home()
+            hermes_home = Path(temp_home.name)
+        env = os.environ.copy()
+        env["HERMES_HOME"] = str(hermes_home)
+        env["NAS_BRIDGE_REQUEST_ID"] = request_id
+        env.pop("API_SERVER_KEY", None)
+        command = [
+            "/opt/hermes/.venv/bin/hermes",
+            "-z",
+            prompt,
+            "--accept-hooks",
+        ]
+        log_adapter(
+            "hermes_command_started",
+            request_id=request_id,
+            queued_seconds=round(started_at - queued_at, 3),
+            session_id=bool(session_id),
+        )
+        process = subprocess.Popen(
             command,
             cwd=os.environ.get("NAS_HERMES_WORKSPACE_DIR", "/workspace"),
-            check=False,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=HERMES_COMMAND_TIMEOUT_SECONDS,
             env=env,
+            start_new_session=True,
         )
+        try:
+            stdout, stderr = process.communicate(timeout=HERMES_COMMAND_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                stdout, stderr = process.communicate(timeout=8)
+            except Exception:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+                stdout, stderr = process.communicate()
+            log_adapter(
+                "hermes_command_timeout",
+                request_id=request_id,
+                duration_seconds=round(time.time() - started_at, 3),
+                timeout_seconds=HERMES_COMMAND_TIMEOUT_SECONDS,
+            )
+            raise RuntimeError(
+                f"Hermes runtime exceeded {HERMES_COMMAND_TIMEOUT_SECONDS} seconds"
+            ) from exc
+        duration = round(time.time() - started_at, 3)
+        if process.returncode != 0:
+            log_adapter(
+                "hermes_command_failed",
+                request_id=request_id,
+                duration_seconds=duration,
+                returncode=process.returncode,
+            )
+            raise RuntimeError(
+                stderr.strip() or stdout.strip() or f"hermes exited with {process.returncode}"
+            )
+        answer = stdout.strip()
+        answer_status = classify_hermes_answer(answer)
+        if answer_status == HermesAnswerStatus.UPSTREAM_BUSY:
+            log_adapter(
+                "hermes_upstream_busy_answer",
+                request_id=request_id,
+                duration_seconds=duration,
+            )
+            raise RuntimeBusyError(
+                "Hermes runtime is waiting on busy AI capacity; please retry after the current model request finishes."
+            )
+        imported_paths = import_local_artifacts(request_id, hermes_home, artifact_scan_since)
+        log_adapter("hermes_command_completed", request_id=request_id, duration_seconds=duration)
+        return remove_imported_local_paths(answer, imported_paths)
     finally:
+        if process is not None and process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except Exception:
+                pass
         if temp_home is not None:
             temp_home.cleanup()
-    if completed.returncode != 0:
-        stderr = completed.stderr.strip()
-        stdout = completed.stdout.strip()
-        raise RuntimeError(stderr or stdout or f"hermes exited with {completed.returncode}")
-    return completed.stdout.strip()
+        if global_slot_acquired:
+            hermes_command_semaphore.release()
+        if user_slot_acquired:
+            user_semaphore.release()
 
 
 class HermesApiHandler(BaseHTTPRequestHandler):
@@ -1116,6 +1450,21 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if self.path == "/health":
             self.write_json(HTTPStatus.OK, response_payload(AdapterStatus.OK, "ready"))
+            return
+        if parsed.path == "/v1/runtime-jobs":
+            owner_id = query_owner_id(parsed)
+            self.write_json(HTTPStatus.OK, {"object": "list", "data": list_runtime_jobs(owner_id)})
+            return
+        if parsed.path.startswith("/v1/runtime-jobs/"):
+            job_id = normalize_session_id(parsed.path.rsplit("/", 1)[-1])
+            job = runtime_job_by_id(job_id)
+            if job is None:
+                self.write_json(
+                    HTTPStatus.NOT_FOUND,
+                    response_payload(AdapterStatus.NOT_FOUND, "runtime job not found"),
+                )
+                return
+            self.write_json(HTTPStatus.OK, job)
             return
         if parsed.path == "/v1/models":
             model_name = os.environ.get("API_SERVER_MODEL_NAME", DEFAULT_MODEL_NAME)
@@ -1169,6 +1518,9 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/v1/nas/runtime-capabilities/") and parsed.path.endswith("/invoke"):
             self.handle_runtime_capability_invoke(parsed.path)
             return
+        if parsed.path == "/v1/runtime-jobs":
+            self.handle_runtime_job_enqueue()
+            return
         if self.path != "/v1/chat/completions":
             self.write_json(
                 HTTPStatus.NOT_FOUND,
@@ -1191,21 +1543,20 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             if reset and session_id:
                 reset_session_home(owner_id, session_id)
             effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
-            direct_answer = maybe_handle_direct_artifact_generation(effective_messages, request_id)
-            if direct_answer is None:
-                direct_answer = maybe_handle_direct_skill_install(effective_messages, owner_id, session_id)
-            if direct_answer is not None:
-                answer = direct_answer
-                tool_results = bridge_tool_results(request_id)
-            else:
-                prompt = render_prompt(effective_messages)
-                answer = run_hermes(prompt, owner_id, session_id, request_id)
-                tool_results = bridge_tool_results(request_id)
+            prompt = render_prompt(effective_messages)
+            answer = run_hermes(prompt, owner_id, session_id, request_id)
+            tool_results = bridge_tool_results(request_id)
             save_session_messages(owner_id, session_id, effective_messages, answer)
         except ValueError as exc:
             self.write_json(
                 HTTPStatus.BAD_REQUEST,
                 response_payload(AdapterStatus.BAD_REQUEST, str(exc)),
+            )
+            return
+        except RuntimeBusyError as exc:
+            self.write_json(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                response_payload(AdapterStatus.UPSTREAM_ERROR, str(exc)),
             )
             return
         except Exception as exc:
@@ -1237,6 +1588,37 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             "hermes_owner_id": owner_id,
         }
         self.write_json(HTTPStatus.OK, response)
+
+    def handle_runtime_job_enqueue(self) -> None:
+        request_id = normalize_session_id(self.headers.get(BRIDGE_CONTEXT_HEADER, ""))
+        if not request_id:
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                response_payload(AdapterStatus.UNAUTHORIZED, "runtime job bridge request id is required"),
+            )
+            return
+        try:
+            payload = self.read_json_body()
+            job = enqueue_runtime_job(request_id, payload)
+        except PermissionError as exc:
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                response_payload(AdapterStatus.UNAUTHORIZED, str(exc)),
+            )
+            return
+        except ValueError as exc:
+            self.write_json(
+                HTTPStatus.BAD_REQUEST,
+                response_payload(AdapterStatus.BAD_REQUEST, str(exc)),
+            )
+            return
+        except Exception as exc:
+            self.write_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                response_payload(AdapterStatus.UPSTREAM_ERROR, str(exc)),
+            )
+            return
+        self.write_json(HTTPStatus.OK, {"job": job})
 
     def handle_runtime_capability_invoke(self, path: str) -> None:
         request_id = str(self.headers.get(BRIDGE_CONTEXT_HEADER, "") or "")
@@ -1314,6 +1696,7 @@ class HermesApiHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    start_runtime_job_worker()
     server = ThreadingHTTPServer((API_SERVER_HOST, API_SERVER_PORT), HermesApiHandler)
     server.serve_forever()
 

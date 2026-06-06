@@ -39,4 +39,5 @@ fi
 
 hermes_log "start compose project ${HERMES_COMPOSE_PROJECT}"
 hermes_compose "${ROOT}" up -d hermes-agent-runtime
+hermes_reconcile_runtime_container_env "${ROOT}"
 hermes_write_state "${STATE_DIR}" 5 0 8 100 0 "${ROOT}"

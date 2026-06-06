@@ -8,7 +8,9 @@ from urllib.request import Request, urlopen
 
 
 BRIDGE_ENDPOINT = "http://127.0.0.1:8642/v1/nas/runtime-capabilities/{capability_id}/invoke"
+RUNTIME_JOB_ENDPOINT = "http://127.0.0.1:8642/v1/runtime-jobs"
 BRIDGE_CONTEXT_HEADER = "X-Nas-Bridge-Request-Id"
+RUNTIME_JOB_KIND_HERMES_GIT_SKILL_INSTALL = 1
 
 
 def _bridge_request_id() -> str:
@@ -65,6 +67,51 @@ def _capability_result(data: dict) -> dict:
     if isinstance(result, dict):
         return result
     return data
+
+
+def _request_json(url: str, body: dict | None = None, timeout: int = 600) -> dict:
+    request_id = _bridge_request_id()
+    if not request_id:
+        return {
+            "success": False,
+            "message": "NexusGen runtime bridge is not available for this Hermes turn.",
+        }
+    data = None
+    method = "GET"
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        method = "POST"
+    request = Request(url, data=data, method=method)
+    request.add_header("Content-Type", "application/json; charset=utf-8")
+    request.add_header(BRIDGE_CONTEXT_HEADER, request_id)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8")
+    except HTTPError as exc:
+        raw = exc.read().decode("utf-8")
+        return {
+            "success": False,
+            "status": exc.code,
+            "message": raw or str(exc),
+        }
+    except URLError as exc:
+        return {
+            "success": False,
+            "message": f"NexusGen runtime bridge request failed: {exc.reason}",
+        }
+    except Exception as exc:
+        return {
+            "success": False,
+            "message": f"NexusGen runtime bridge request failed: {exc}",
+        }
+    try:
+        parsed = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {
+            "success": False,
+            "message": raw,
+        }
+    return parsed if isinstance(parsed, dict) else {"success": False, "message": str(parsed)}
 
 
 def _image_result_markdown(result: dict) -> str:
@@ -124,6 +171,28 @@ def _generate_ppt(params, **kwargs):
 def _generate_excel(params, **kwargs):
     del kwargs
     return _invoke_document_tool("generateExcel", params)
+
+
+def _enqueue_runtime_job(params, **kwargs):
+    del kwargs
+    kind = int(params.get("kind") or RUNTIME_JOB_KIND_HERMES_GIT_SKILL_INSTALL)
+    args = dict(params)
+    args.pop("kind", None)
+    return json.dumps(_request_json(RUNTIME_JOB_ENDPOINT, {
+        "kind": kind,
+        "args": args,
+    }, timeout=30), ensure_ascii=False)
+
+
+def _get_runtime_job(params, **kwargs):
+    del kwargs
+    job_id = str(params.get("jobId") or params.get("id") or "").strip()
+    if not job_id:
+        return json.dumps({
+            "success": False,
+            "message": "jobId is required.",
+        }, ensure_ascii=False)
+    return json.dumps(_request_json(f"{RUNTIME_JOB_ENDPOINT}/{job_id}", None, timeout=30), ensure_ascii=False)
 
 
 def _document_schema(name: str, description: str, properties: dict, required: list[str]) -> dict:
@@ -238,6 +307,69 @@ def _register_document_tools(ctx):
     )
 
 
+def _register_runtime_job_tools(ctx):
+    ctx.register_tool(
+        name="nas_enqueue_runtime_job",
+        toolset="nas_capabilities",
+        schema={
+            "name": "nas_enqueue_runtime_job",
+            "description": (
+                "Queue a long-running NexusGen/Hermes runtime job instead of running slow installation "
+                "or repository work synchronously. Use kind=1 for Hermes skill installation from a Git repository."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "number",
+                        "enum": [RUNTIME_JOB_KIND_HERMES_GIT_SKILL_INSTALL],
+                        "description": "Runtime job kind. 1 installs Hermes skills from Git.",
+                    },
+                    "sourceUrl": {
+                        "type": "string",
+                        "description": "GitHub tree URL or Git repository URL.",
+                    },
+                    "repoUrl": {
+                        "type": "string",
+                        "description": "Optional Git repository URL when sourceUrl is not used.",
+                    },
+                    "ref": {
+                        "type": "string",
+                        "description": "Optional Git branch, tag, or ref.",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Optional repository subdirectory containing one or more SKILL.md files.",
+                    },
+                },
+                "required": ["kind"],
+            },
+        },
+        handler=_enqueue_runtime_job,
+        description="Queue long-running Hermes runtime jobs.",
+    )
+    ctx.register_tool(
+        name="nas_get_runtime_job",
+        toolset="nas_capabilities",
+        schema={
+            "name": "nas_get_runtime_job",
+            "description": "Get the current status/result of a NexusGen/Hermes runtime job.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "jobId": {
+                        "type": "string",
+                        "description": "Runtime job id returned by nas_enqueue_runtime_job.",
+                    },
+                },
+                "required": ["jobId"],
+            },
+        },
+        handler=_get_runtime_job,
+        description="Read runtime job status.",
+    )
+
+
 def register(ctx):
     schema = {
         "name": "nas_generate_image",
@@ -272,3 +404,4 @@ def register(ctx):
         description="Generate images through NexusGen runtime capabilities.",
     )
     _register_document_tools(ctx)
+    _register_runtime_job_tools(ctx)

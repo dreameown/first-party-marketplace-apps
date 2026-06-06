@@ -13,4 +13,5 @@ hermes_write_edge_proxy_fragment
 
 hermes_log "start runtime stack on 127.0.0.1:${HERMES_WEB_HOST_PORT}"
 hermes_compose "${ROOT}" up -d hermes-agent-runtime hermes-api-adapter hermes-web
+hermes_reconcile_runtime_container_env "${ROOT}"
 hermes_write_state "${STATE_DIR}" 5 0 8 100 0 "${ROOT}"

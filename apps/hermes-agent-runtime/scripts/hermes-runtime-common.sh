@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260606.8"
+HERMES_PACKAGE_VERSION="20260607.1"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -699,6 +699,73 @@ hermes_compose() {
     return
   fi
   hermes_die "docker compose is required"
+}
+
+hermes_container_env_value() {
+  local container_name="$1"
+  local env_name="$2"
+  docker inspect "${container_name}" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+    | while IFS= read -r line; do
+        case "${line}" in
+          "${env_name}="*)
+            printf '%s\n' "${line#*=}"
+            return 0
+            ;;
+        esac
+      done
+}
+
+hermes_recreate_service_if_env_drift() {
+  local root="$1"
+  local service_name="$2"
+  local container_name="$3"
+  shift 3
+
+  docker inspect "${container_name}" >/dev/null 2>&1 || return 0
+
+  local pair
+  local env_name
+  local desired_value
+  local actual_value
+  local mismatch_count=0
+  for pair in "$@"; do
+    env_name="${pair%%=*}"
+    desired_value="${pair#*=}"
+    actual_value="$(hermes_container_env_value "${container_name}" "${env_name}")"
+    if [[ "${actual_value}" != "${desired_value}" ]]; then
+      mismatch_count=$((mismatch_count + 1))
+    fi
+  done
+
+  if [[ "${mismatch_count}" -eq 0 ]]; then
+    return 0
+  fi
+
+  hermes_log "recreate ${service_name} because runtime environment changed"
+  hermes_compose "${root}" up -d --force-recreate --no-deps "${service_name}"
+}
+
+hermes_reconcile_runtime_container_env() {
+  local root="$1"
+  hermes_recreate_service_if_env_drift \
+    "${root}" \
+    hermes-agent-runtime \
+    nas-hermes-agent-runtime \
+    "API_SERVER_KEY=${HERMES_AGENT_API_KEY}" \
+    "HERMES_DEFAULT_SEARCH_ENGINE_URL=${HERMES_DEFAULT_SEARCH_ENGINE_URL}" \
+    "OPENAI_BASE_URL=${HERMES_OPENAI_BASE_URL}" \
+    "OPENAI_API_KEY=${HERMES_OPENAI_API_KEY}"
+
+  hermes_recreate_service_if_env_drift \
+    "${root}" \
+    hermes-api-adapter \
+    nas-hermes-api-adapter \
+    "API_SERVER_KEY=${HERMES_AGENT_API_KEY}" \
+    "GATEWAY_DEVICE_PROXY_SHARED_SECRET=${GATEWAY_DEVICE_PROXY_SHARED_SECRET}" \
+    "HERMES_DEFAULT_SEARCH_ENGINE_URL=${HERMES_DEFAULT_SEARCH_ENGINE_URL}" \
+    "OPENAI_BASE_URL=${HERMES_OPENAI_BASE_URL}" \
+    "OPENAI_API_KEY=${HERMES_OPENAI_API_KEY}" \
+    "NAS_SYSTEM_API_BASE_URL=${NAS_SYSTEM_API_BASE_URL:-http://nas-host-gateway:3000}"
 }
 
 hermes_pull_with_timeout() {
