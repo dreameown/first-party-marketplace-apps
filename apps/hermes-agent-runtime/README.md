@@ -34,8 +34,10 @@ evaluates the logged-in user and the app's `runtimeToolAccess` policy before any
 provider runs. Tool results are captured back into the adapter response so
 generated files and images can render as NexusGen draft artifacts.
 
-The legacy app-scoped `nas-capabilities` plugin remains installed only for
-non-ACP compatibility. It is not the primary browser execution path.
+Hermes does not install NexusGen-specific local tool plugins. NexusGen
+capabilities are exposed to Hermes only through the per-turn MCP server, keeping
+tool discovery, authorization, audit, and execution in one NexusGen capability
+kernel.
 
 ## Skills
 
@@ -53,18 +55,16 @@ capability registry at runtime, so Hermes does not need to be reinstalled when a
 new producer app such as an image generator is installed later.
 
 Hermes' browser path uses ACP sessions with the `hermes-acp` toolset plus the
-per-turn NexusGen MCP server. The default config still keeps a reduced non-ACP
-toolset list rather than the broad `hermes-cli` toolset:
+per-turn NexusGen MCP server. The default config keeps a reduced local toolset
+list rather than the broad `hermes-cli` toolset:
 
 - `safe`
 - `skills`
 - `todo`
 - `clarify`
-- `nas_capabilities`
 
-This keeps the bundled FAL image provider out of the normal browser path. Image
-requests in ACP should call the MCP-registered `mcp_nexusgen_generateImage`
-tool, which delegates to the local NexusGen `image.generate` capability.
+Generated files and images in ACP should call the MCP-registered
+`mcp_nexusgen_*` tools, which delegate to the local NexusGen capabilities.
 
 Producer apps must not name Hermes directly. They declare `domain`, `catalog`,
 permissions, and endpoint metadata; Hermes declares which domains and risk

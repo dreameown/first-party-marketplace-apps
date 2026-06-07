@@ -25,6 +25,9 @@ from urllib.request import Request, urlopen
 DEFAULT_MODEL_NAME = "hermes-agent"
 JSON_CONTENT_TYPE = "application/json; charset=utf-8"
 MAX_SESSION_MESSAGES = 40
+HERMES_PROMPT_MAX_CHARS = 36_000
+HERMES_PROMPT_MESSAGE_MAX_CHARS = 6_000
+HERMES_SESSION_MESSAGE_MAX_CHARS = 6_000
 HERMES_COMMAND_TIMEOUT_SECONDS = 600
 HERMES_COMMAND_MAX_CONCURRENCY = 2
 HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS = 20
@@ -32,11 +35,13 @@ HERMES_USER_RUN_MAX_CONCURRENCY = 1
 HERMES_USER_RUN_BUSY_WAIT_SECONDS = 0
 ACP_REQUEST_TIMEOUT_SECONDS = 60
 ACP_PROMPT_TIMEOUT_SECONDS = HERMES_COMMAND_TIMEOUT_SECONDS
-ACP_PROCESS_START_TIMEOUT_SECONDS = 20
+ACP_PROCESS_START_TIMEOUT_SECONDS = 60
+HERMES_CHAT_RUN_RETENTION_LIMIT = 200
 API_SERVER_HOST = "0.0.0.0"
 API_SERVER_PORT = 8642
 BRIDGE_CONTEXT_TTL_SECONDS = 240
 BRIDGE_CONTEXT_HEADER = "X-Nas-Bridge-Request-Id"
+ACP_OWNER_CONTEXT_HEADER = "X-Nas-Acp-Owner-Id"
 ACP_MCP_SERVER_NAME = "nexusgen"
 LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS = 2
 LOCAL_ARTIFACT_BASE_HOME_MAX_DEPTH = 1
@@ -77,15 +82,19 @@ NAS_RUNTIME_INSTRUCTION = (
     "through the NexusGen MCP tools. Use mcp_nexusgen_generateImage for images, "
     "mcp_nexusgen_generateWord for Word documents, mcp_nexusgen_generatePdf for PDFs, "
     "mcp_nexusgen_generatePpt for PowerPoint files, and mcp_nexusgen_generateExcel for spreadsheets. "
-    "If the runtime exposes legacy nas_capabilities tools instead, use the matching "
-    "nas_generate_image, nas_generate_word, nas_generate_pdf, nas_generate_ppt, "
-    "or nas_generate_excel tool. "
     "If the user requests a PPT, PowerPoint, slide deck, Word, DOCX, PDF, Excel, "
     "spreadsheet, XLSX, or generated image deliverable, you must call the matching "
     "NexusGen runtime tool before answering. You may say a tool is unavailable "
     "only after the matching NexusGen runtime tool was actually invoked and "
     "returned a failure. Never replace a requested file or image deliverable with "
     "plain text when the NexusGen capability bridge is available. "
+    "When the user asks to find, open, read, summarize, or use NAS files, use the "
+    "NexusGen MCP file tools instead of reading container paths directly: "
+    "mcp_nexusgen_searchLibrary to locate user-visible files, then "
+    "mcp_nexusgen_readLocalFile, mcp_nexusgen_readLocalFileChunk, "
+    "mcp_nexusgen_summarizeLocalFileChunk, or "
+    "mcp_nexusgen_reduceLocalFileSummaries to read through the audited "
+    "NexusGen file gateway. "
     "For every network request, package download, web lookup, repository fetch, "
     "or external documentation reference, prefer services, mirrors, package "
     "registries, search sources, and websites that are reachable from mainland "
@@ -159,11 +168,29 @@ class HermesRuntimeProtocol:
 
 
 HERMES_RUNTIME_PROTOCOL = HermesRuntimeProtocol.ACP
+
+
+class ChatRunStatus:
+    QUEUED = 1
+    RUNNING = 2
+    SUCCEEDED = 3
+    FAILED = 4
+
+
+class ChatRunErrorKind:
+    NONE = 0
+    BUSY = 1
+    BAD_REQUEST = 2
+    UPSTREAM = 3
+
+
 session_lock = threading.Lock()
 bridge_context_lock = threading.Lock()
 runtime_job_lock = threading.Lock()
 runtime_job_condition = threading.Condition(runtime_job_lock)
+chat_run_lock = threading.Lock()
 bridge_contexts: dict[str, dict[str, Any]] = {}
+active_acp_bridge_contexts: dict[str, str] = {}
 hermes_command_semaphore = threading.BoundedSemaphore(HERMES_COMMAND_MAX_CONCURRENCY)
 user_run_lock = threading.Lock()
 user_run_semaphores: dict[str, threading.BoundedSemaphore] = {}
@@ -177,6 +204,10 @@ def session_store_path() -> Path:
 
 def runtime_job_store_path() -> Path:
     return base_hermes_home() / "adapter-runtime-jobs.json"
+
+
+def chat_run_store_path() -> Path:
+    return base_hermes_home() / "adapter-chat-runs.json"
 
 
 def base_hermes_home() -> Path:
@@ -325,6 +356,53 @@ def normalize_message(item: Any) -> dict[str, str] | None:
     return {"role": role, "content": content}
 
 
+def truncate_text_for_context(value: str, max_chars: int) -> str:
+    text = str(value or "")
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]}\n\n[上下文过长，已截断]"
+
+
+def message_context_chars(message: dict[str, str]) -> int:
+    return len(str(message.get("role") or "")) + len(str(message.get("content") or ""))
+
+
+def compact_messages_for_prompt(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    remaining = max(1, HERMES_PROMPT_MAX_CHARS - len(NAS_RUNTIME_INSTRUCTION))
+    kept: list[dict[str, str]] = []
+    for message in reversed(messages):
+        content = truncate_text_for_context(
+            str(message.get("content") or ""),
+            HERMES_PROMPT_MESSAGE_MAX_CHARS,
+        )
+        candidate = {"role": str(message.get("role") or "user"), "content": content}
+        estimated = message_context_chars(candidate)
+        if kept and estimated > remaining:
+            continue
+        if estimated > remaining:
+            candidate["content"] = truncate_text_for_context(content, max(512, remaining - 32))
+            estimated = message_context_chars(candidate)
+        remaining -= estimated
+        kept.append(candidate)
+        if remaining <= 0:
+            break
+    kept.reverse()
+    return kept
+
+
+def compact_messages_for_session_store(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    for message in messages[-MAX_SESSION_MESSAGES:]:
+        role = str(message.get("role") or "user")
+        content = truncate_text_for_context(
+            str(message.get("content") or ""),
+            HERMES_SESSION_MESSAGE_MAX_CHARS,
+        )
+        if content:
+            normalized.append({"role": role, "content": content})
+    return normalized[-MAX_SESSION_MESSAGES:]
+
+
 def normalize_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     raw_messages = payload.get("messages")
     if not isinstance(raw_messages, list) or not raw_messages:
@@ -454,7 +532,9 @@ def save_session_messages(
 ) -> None:
     if not session_id:
         return
-    next_messages = (messages + [{"role": "assistant", "content": answer}])[-MAX_SESSION_MESSAGES:]
+    next_messages = compact_messages_for_session_store(
+        messages + [{"role": "assistant", "content": answer}]
+    )
     with session_lock:
         store = read_session_store()
         key = session_store_key(owner_id, session_id)
@@ -554,6 +634,77 @@ def write_runtime_job_store(data: dict[str, Any]) -> None:
     tmp_path = path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp_path.replace(path)
+
+
+def read_chat_run_store() -> dict[str, Any]:
+    path = chat_run_store_path()
+    if not path.exists():
+        return {"schema_version": 1, "runs": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"schema_version": 1, "runs": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("runs"), dict):
+        return {"schema_version": 1, "runs": {}}
+    return data
+
+
+def write_chat_run_store(data: dict[str, Any]) -> None:
+    runs = data.get("runs")
+    if isinstance(runs, dict) and len(runs) > HERMES_CHAT_RUN_RETENTION_LIMIT:
+        ordered = sorted(
+            (
+                run for run in runs.values()
+                if isinstance(run, dict)
+            ),
+            key=lambda item: int(item.get("updatedAt") or item.get("createdAt") or 0),
+            reverse=True,
+        )
+        data["runs"] = {
+            str(item.get("id")): item
+            for item in ordered[:HERMES_CHAT_RUN_RETENTION_LIMIT]
+            if str(item.get("id") or "")
+        }
+    path = chat_run_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(path)
+
+
+def public_chat_run(run: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(run.get("id") or ""),
+        "status": int(run.get("status") or 0),
+        "ownerId": str(run.get("ownerId") or ""),
+        "sessionId": str(run.get("sessionId") or ""),
+        "createdAt": int(run.get("createdAt") or 0),
+        "updatedAt": int(run.get("updatedAt") or 0),
+        "errorKind": int(run.get("errorKind") or ChatRunErrorKind.NONE),
+        "error": str(run.get("error") or ""),
+        "response": run.get("response") if isinstance(run.get("response"), dict) else None,
+    }
+
+
+def chat_run_by_id(run_id: str) -> dict[str, Any] | None:
+    normalized = normalize_session_id(run_id)
+    if not normalized:
+        return None
+    with chat_run_lock:
+        run = read_chat_run_store()["runs"].get(normalized)
+        return public_chat_run(run) if isinstance(run, dict) else None
+
+
+def update_chat_run(run_id: str, fields: dict[str, Any]) -> None:
+    with chat_run_lock:
+        store = read_chat_run_store()
+        run = store["runs"].get(run_id)
+        if not isinstance(run, dict):
+            return
+        run.update(fields)
+        run["updatedAt"] = int(time.time())
+        store["runs"][run_id] = run
+        write_chat_run_store(store)
 
 
 def public_runtime_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -809,7 +960,7 @@ def clean_bridge_contexts(now: float | None = None) -> None:
             bridge_contexts.pop(request_id, None)
 
 
-def create_bridge_context(headers: Any) -> str:
+def create_bridge_context(headers: Any, ttl_seconds: int = BRIDGE_CONTEXT_TTL_SECONDS) -> str:
     request_id = f"nb_{uuid.uuid4().hex}"
     cookie = str(headers.get("Cookie", "") or "")
     raw_user_authorization = str(headers.get("X-Nas-User-Authorization", "") or "")
@@ -842,7 +993,7 @@ def create_bridge_context(headers: Any) -> str:
             "user_capabilities": user_capabilities,
             "user_scopes": user_scopes,
             "tool_results": [],
-            "expires_at": time.time() + BRIDGE_CONTEXT_TTL_SECONDS,
+            "expires_at": time.time() + max(1, int(ttl_seconds)),
         }
     log_adapter(
         "bridge_context_created",
@@ -913,6 +1064,52 @@ def bridge_context(request_id: str) -> dict[str, Any] | None:
         if not context:
             return None
         return dict(context)
+
+
+def set_active_acp_bridge_context(owner_id: str, request_id: str) -> None:
+    normalized_owner = normalize_owner_id(owner_id)
+    normalized_request = normalize_session_id(request_id)
+    if not normalized_owner or not normalized_request:
+        return
+    with bridge_context_lock:
+        active_acp_bridge_contexts[normalized_owner] = normalized_request
+
+
+def active_acp_bridge_request_id(owner_id: str) -> str:
+    normalized_owner = normalize_owner_id(owner_id)
+    if not normalized_owner:
+        return ""
+    with bridge_context_lock:
+        request_id = active_acp_bridge_contexts.get(normalized_owner, "")
+    return request_id if bridge_context(request_id) is not None else ""
+
+
+def clear_active_acp_bridge_context(owner_id: str, request_id: str) -> None:
+    normalized_owner = normalize_owner_id(owner_id)
+    normalized_request = normalize_session_id(request_id)
+    if not normalized_owner or not normalized_request:
+        return
+    with bridge_context_lock:
+        if active_acp_bridge_contexts.get(normalized_owner, "") == normalized_request:
+            active_acp_bridge_contexts.pop(normalized_owner, None)
+
+
+def resolve_mcp_bridge_request_id(headers: Any) -> str:
+    request_id = normalize_session_id(headers.get(BRIDGE_CONTEXT_HEADER, ""))
+    owner_id = normalize_owner_id(headers.get(ACP_OWNER_CONTEXT_HEADER, ""))
+    active_request_id = active_acp_bridge_request_id(owner_id)
+    if active_request_id:
+        if request_id and request_id != active_request_id:
+            log_adapter(
+                "mcp_bridge_request_rebound",
+                request_id=request_id,
+                active_request_id=active_request_id,
+                owner_id=owner_id,
+            )
+        return active_request_id
+    if bridge_context(request_id) is not None:
+        return request_id
+    return request_id
 
 
 def add_bridge_auth_headers(request: Request, context: dict[str, Any], method: str, path: str) -> bool:
@@ -994,6 +1191,46 @@ def generated_artifact_items(result: dict[str, Any]) -> list[dict[str, Any]]:
         seen.add(key)
         deduped.append(item)
     return deduped
+
+
+def is_file_result_item(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return bool(
+        str(value.get("id") or "").strip()
+        or str(value.get("path") or "").strip()
+        or str(value.get("previewPath") or value.get("downloadPath") or "").strip()
+    ) and bool(
+        str(value.get("name") or value.get("originalName") or value.get("filename") or value.get("path") or "").strip()
+    )
+
+
+def file_result_items(result: dict[str, Any]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for key in ("files", "items"):
+        raw_items = result.get(key)
+        if isinstance(raw_items, list):
+            items.extend(item for item in raw_items if is_file_result_item(item))
+
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        key = str(item.get("id") or item.get("path") or item.get("previewPath") or item.get("downloadPath") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+    return deduped
+
+
+def is_client_visible_tool_result(result: dict[str, Any]) -> bool:
+    if result.get("success") is False:
+        return True
+    if generated_artifact_items(result):
+        return True
+    if file_result_items(result):
+        return True
+    return False
 
 
 def is_local_artifact_path(path: Path) -> bool:
@@ -1108,11 +1345,11 @@ def resolve_local_artifact_reference(value: str, roots: list[Path]) -> Path | No
     cleaned = normalize_local_artifact_reference(value)
     if not cleaned:
         return None
-    path = Path(cleaned)
-    if not path.is_absolute() or not is_local_artifact_path(path):
+    file_path = Path(cleaned)
+    if not file_path.is_absolute() or not is_local_artifact_path(file_path):
         return None
     try:
-        resolved = path.resolve()
+        resolved = file_path.resolve()
         stat = resolved.stat()
     except Exception:
         return None
@@ -1206,12 +1443,15 @@ def merge_local_artifact_paths(*groups: list[Path]) -> list[Path]:
 
 def draft_file_from_artifact_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
+        "artifactId": item.get("artifactId"),
         "name": item.get("name"),
         "label": item.get("label"),
         "kind": item.get("kind"),
         "mimeType": item.get("mimeType"),
         "size": item.get("size"),
+        "shareUrl": item.get("shareUrl"),
         "previewUrl": item.get("previewUrl"),
+        "pdfPreviewUrl": item.get("pdfPreviewUrl"),
         "downloadUrl": item.get("downloadUrl"),
         "saveUrl": item.get("saveUrl"),
     }
@@ -1308,8 +1548,7 @@ def remember_tool_result(request_id: str, capability_id: str, data: dict[str, An
     result = capability_result_payload(data)
     if not isinstance(result, dict):
         return
-    items = generated_artifact_items(result)
-    if not items and result.get("success") is not False:
+    if not is_client_visible_tool_result(result):
         return
     with bridge_context_lock:
         context = bridge_contexts.get(normalize_session_id(request_id))
@@ -1473,7 +1712,7 @@ def app_capabilities_payload() -> dict[str, Any]:
 
 def render_prompt(messages: list[dict[str, str]]) -> str:
     rendered_messages: list[str] = [NAS_RUNTIME_INSTRUCTION]
-    for item in messages:
+    for item in compact_messages_for_prompt(messages):
         rendered_messages.append(f"{item['role']}: {item['content']}")
     return "\n\n".join(rendered_messages)
 
@@ -1521,6 +1760,55 @@ def invoke_runtime_capability(
     return data
 
 
+def json_rpc_id_key(value: Any) -> tuple[str, str] | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return ("bool", "true" if value else "false")
+    if isinstance(value, (int, float)):
+        return ("number", str(value))
+    return ("string", str(value))
+
+
+def json_rpc_response_map(data: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    response_items = data if isinstance(data, list) else [data]
+    responses: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in response_items:
+        if not isinstance(item, dict) or "id" not in item:
+            continue
+        key = json_rpc_id_key(item.get("id"))
+        if key is None:
+            continue
+        responses.setdefault(key, item)
+    return responses
+
+
+def collect_mcp_tool_results(request_id: str, payload: Any, data: Any) -> None:
+    payload_items = payload if isinstance(payload, list) else [payload]
+    responses_by_id = json_rpc_response_map(data)
+    for payload_item in payload_items:
+        if not isinstance(payload_item, dict):
+            continue
+        if str(payload_item.get("method") or "") != "tools/call":
+            continue
+        if "id" not in payload_item:
+            continue
+        response_item = responses_by_id.get(json_rpc_id_key(payload_item.get("id")))
+        if not isinstance(response_item, dict):
+            continue
+        result = response_item.get("result")
+        if not isinstance(result, dict):
+            continue
+        structured = result.get("structuredContent")
+        if not isinstance(structured, dict):
+            continue
+        params = payload_item.get("params")
+        tool_name = ""
+        if isinstance(params, dict):
+            tool_name = str(params.get("name") or "")
+        remember_tool_result(request_id, tool_name or "mcp_tool", structured)
+
+
 def proxy_mcp_payload(request_id: str, payload: Any) -> Any:
     context = bridge_context(request_id)
     if context is None:
@@ -1551,24 +1839,7 @@ def proxy_mcp_payload(request_id: str, payload: Any) -> Any:
     data = json.loads(response_body or "{}")
     if not isinstance(data, (dict, list)):
         raise RuntimeError("NexusGen MCP response must be a JSON object or array")
-    payload_items = payload if isinstance(payload, list) else [payload]
-    response_items = data if isinstance(data, list) else [data]
-    for payload_item, response_item in zip(payload_items, response_items):
-        if not isinstance(payload_item, dict) or not isinstance(response_item, dict):
-            continue
-        if str(payload_item.get("method") or "") != "tools/call":
-            continue
-        result = response_item.get("result")
-        if not isinstance(result, dict):
-            continue
-        structured = result.get("structuredContent")
-        if not isinstance(structured, dict):
-            continue
-        params = payload_item.get("params")
-        tool_name = ""
-        if isinstance(params, dict):
-            tool_name = str(params.get("name") or "")
-        remember_tool_result(request_id, tool_name or "mcp_tool", structured)
+    collect_mcp_tool_results(request_id, payload, data)
     return data
 
 
@@ -1578,12 +1849,15 @@ def json_rpc_has_id(payload: Any) -> bool:
     return isinstance(payload, dict) and "id" in payload
 
 
-def acp_mcp_server(request_id: str) -> dict[str, Any]:
+def acp_mcp_server(request_id: str, owner_id: str) -> dict[str, Any]:
     return {
         "type": "http",
         "name": ACP_MCP_SERVER_NAME,
         "url": f"http://127.0.0.1:{API_SERVER_PORT}/v1/mcp",
-        "headers": [{"name": BRIDGE_CONTEXT_HEADER, "value": request_id}],
+        "headers": [
+            {"name": BRIDGE_CONTEXT_HEADER, "value": request_id},
+            {"name": ACP_OWNER_CONTEXT_HEADER, "value": normalize_owner_id(owner_id)},
+        ],
     }
 
 
@@ -1619,6 +1893,7 @@ class AcpProcess:
         self.pending: dict[int, AcpRequest] = {}
         self.turns: dict[str, AcpTurn] = {}
         self.last_used_at = time.time()
+        self.mcp_failed = False
         self.process = self.start_process()
         self.reader = threading.Thread(target=self.read_stdout_loop, name=f"acp-reader-{self.owner_id}", daemon=True)
         self.reader.start()
@@ -1628,7 +1903,11 @@ class AcpProcess:
             daemon=True,
         )
         self.stderr_reader.start()
-        self.initialize()
+        try:
+            self.initialize()
+        except Exception:
+            self.stop()
+            raise
 
     def start_process(self) -> subprocess.Popen[str]:
         env = os.environ.copy()
@@ -1664,6 +1943,9 @@ class AcpProcess:
 
     def is_alive(self) -> bool:
         return self.process.poll() is None
+
+    def is_healthy(self) -> bool:
+        return self.is_alive() and not self.mcp_failed
 
     def stop(self) -> None:
         if self.process.poll() is not None:
@@ -1740,6 +2022,11 @@ class AcpProcess:
         for line in stderr:
             text = line.strip()
             if text:
+                if (
+                    "MCP server 'nexusgen' failed after" in text
+                    or "MCP server 'nexusgen' is not connected" in text
+                ):
+                    self.mcp_failed = True
                 log_adapter("acp_stderr", owner_id=self.owner_id, preview=text[:240])
 
     def handle_message(self, message: dict[str, Any]) -> None:
@@ -1792,7 +2079,7 @@ class AcpProcess:
 
     def ensure_session(self, owner_id: str, session_id: str, request_id: str, reset: bool) -> str:
         acp_session_id = "" if reset else acp_session_id_for(owner_id, session_id)
-        mcp_servers = [acp_mcp_server(request_id)]
+        mcp_servers = [acp_mcp_server(request_id, owner_id)]
         if acp_session_id:
             try:
                 self.call(
@@ -1842,7 +2129,7 @@ def acp_process_for_owner(owner_id: str) -> AcpProcess:
     normalized_owner = normalize_owner_id(owner_id)
     with acp_process_lock:
         existing = acp_owner_processes.get(normalized_owner)
-        if existing is not None and existing.is_alive():
+        if existing is not None and existing.is_healthy():
             existing.last_used_at = time.time()
             return existing
         if existing is not None:
@@ -1873,6 +2160,7 @@ def run_hermes_acp(
             raise RuntimeBusyError("Hermes runtime is busy; please retry after the current task finishes.")
         global_slot_acquired = True
         started_at = time.time()
+        set_active_acp_bridge_context(owner_id, request_id)
         acp_process = acp_process_for_owner(owner_id)
         acp_session_id = acp_process.ensure_session(owner_id, session_id, request_id, reset)
         answer = acp_process.prompt(acp_session_id, prompt)
@@ -1893,6 +2181,7 @@ def run_hermes_acp(
         )
         return remove_imported_local_paths(answer, imported_paths)
     finally:
+        clear_active_acp_bridge_context(owner_id, request_id)
         if global_slot_acquired:
             hermes_command_semaphore.release()
         if user_slot_acquired:
@@ -2018,6 +2307,100 @@ def run_hermes(prompt: str, owner_id: str, session_id: str, request_id: str) -> 
             user_semaphore.release()
 
 
+def build_chat_completion_response(
+    answer: str,
+    tool_results: list[dict[str, Any]],
+    owner_id: str,
+    session_id: str,
+) -> dict[str, Any]:
+    return {
+        "id": f"chatcmpl-hermes-{int(time.time())}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": os.environ.get("API_SERVER_MODEL_NAME", DEFAULT_MODEL_NAME),
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": answer},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        },
+        "nexusgen_tool_results": tool_results,
+        "hermes_session_id": session_id,
+        "hermes_owner_id": owner_id,
+    }
+
+
+def prepare_chat_execution(payload: dict[str, Any], headers: Any) -> dict[str, Any]:
+    incoming_messages = normalize_messages(payload)
+    session_id = session_id_from_request(payload, headers)
+    owner_id = session_owner_from_request(payload, headers)
+    reset = should_reset_session(payload, headers)
+    bridge_ttl_seconds = HERMES_COMMAND_TIMEOUT_SECONDS + BRIDGE_CONTEXT_TTL_SECONDS
+    request_id = create_bridge_context(headers, ttl_seconds=bridge_ttl_seconds)
+    if reset and session_id:
+        reset_session_home(owner_id, session_id)
+    effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
+    return {
+        "request_id": request_id,
+        "session_id": session_id,
+        "owner_id": owner_id,
+        "reset": reset,
+        "effective_messages": effective_messages,
+        "prompt": render_prompt(effective_messages),
+    }
+
+
+def execute_hermes_runtime(execution: dict[str, Any]) -> str:
+    prompt = str(execution["prompt"])
+    owner_id = str(execution["owner_id"])
+    session_id = str(execution["session_id"])
+    request_id = str(execution["request_id"])
+    if HERMES_RUNTIME_PROTOCOL == HermesRuntimeProtocol.ACP:
+        return run_hermes_acp(prompt, owner_id, session_id, request_id, bool(execution.get("reset")))
+    return run_hermes(prompt, owner_id, session_id, request_id)
+
+
+def execute_chat_run(run_id: str, execution: dict[str, Any]) -> None:
+    update_chat_run(run_id, {"status": ChatRunStatus.RUNNING})
+    request_id = str(execution["request_id"])
+    owner_id = str(execution["owner_id"])
+    session_id = str(execution["session_id"])
+    try:
+        answer = execute_hermes_runtime(execution)
+        tool_results = bridge_tool_results(request_id)
+        effective_messages = execution.get("effective_messages")
+        if isinstance(effective_messages, list):
+            save_session_messages(owner_id, session_id, effective_messages, answer)
+        response = build_chat_completion_response(answer, tool_results, owner_id, session_id)
+        update_chat_run(run_id, {
+            "status": ChatRunStatus.SUCCEEDED,
+            "response": response,
+            "errorKind": ChatRunErrorKind.NONE,
+            "error": "",
+        })
+        log_adapter("chat_run_succeeded", run_id=run_id, request_id=request_id)
+    except RuntimeBusyError as exc:
+        update_chat_run(run_id, {
+            "status": ChatRunStatus.FAILED,
+            "errorKind": ChatRunErrorKind.BUSY,
+            "error": str(exc),
+        })
+        log_adapter("chat_run_busy", run_id=run_id, request_id=request_id)
+    except Exception as exc:
+        update_chat_run(run_id, {
+            "status": ChatRunStatus.FAILED,
+            "errorKind": ChatRunErrorKind.UPSTREAM,
+            "error": str(exc),
+        })
+        log_adapter("chat_run_failed", run_id=run_id, request_id=request_id, error_type=type(exc).__name__)
+
+
 class HermesApiHandler(BaseHTTPRequestHandler):
     server_version = "NasHermesApiAdapter/1.0"
 
@@ -2025,6 +2408,23 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if self.path == "/health":
             self.write_json(HTTPStatus.OK, response_payload(AdapterStatus.OK, "ready"))
+            return
+        if parsed.path.startswith("/v1/chat/runs/"):
+            if not self.is_authorized():
+                self.write_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    response_payload(AdapterStatus.UNAUTHORIZED, "unauthorized"),
+                )
+                return
+            run_id = normalize_session_id(parsed.path.rsplit("/", 1)[-1])
+            run = chat_run_by_id(run_id)
+            if run is None:
+                self.write_json(
+                    HTTPStatus.NOT_FOUND,
+                    response_payload(AdapterStatus.NOT_FOUND, "chat run not found"),
+                )
+                return
+            self.write_json(HTTPStatus.OK, run)
             return
         if parsed.path == "/v1/runtime-jobs":
             owner_id = query_owner_id(parsed)
@@ -2099,6 +2499,9 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         if parsed.path == "/v1/runtime-jobs":
             self.handle_runtime_job_enqueue()
             return
+        if parsed.path == "/v1/chat/runs":
+            self.handle_chat_run_enqueue()
+            return
         if self.path != "/v1/chat/completions":
             self.write_json(
                 HTTPStatus.NOT_FOUND,
@@ -2113,21 +2516,15 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.read_json_body()
-            incoming_messages = normalize_messages(payload)
-            session_id = session_id_from_request(payload, self.headers)
-            owner_id = session_owner_from_request(payload, self.headers)
-            reset = should_reset_session(payload, self.headers)
-            request_id = create_bridge_context(self.headers)
-            if reset and session_id:
-                reset_session_home(owner_id, session_id)
-            effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
-            prompt = render_prompt(effective_messages)
-            if HERMES_RUNTIME_PROTOCOL == HermesRuntimeProtocol.ACP:
-                answer = run_hermes_acp(prompt, owner_id, session_id, request_id, reset)
-            else:
-                answer = run_hermes(prompt, owner_id, session_id, request_id)
+            execution = prepare_chat_execution(payload, self.headers)
+            request_id = str(execution["request_id"])
+            owner_id = str(execution["owner_id"])
+            session_id = str(execution["session_id"])
+            answer = execute_hermes_runtime(execution)
             tool_results = bridge_tool_results(request_id)
-            save_session_messages(owner_id, session_id, effective_messages, answer)
+            effective_messages = execution.get("effective_messages")
+            if isinstance(effective_messages, list):
+                save_session_messages(owner_id, session_id, effective_messages, answer)
         except ValueError as exc:
             self.write_json(
                 HTTPStatus.BAD_REQUEST,
@@ -2147,31 +2544,74 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             )
             return
 
-        response = {
-            "id": f"chatcmpl-hermes-{int(time.time())}",
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": os.environ.get("API_SERVER_MODEL_NAME", DEFAULT_MODEL_NAME),
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": answer},
-                    "finish_reason": "stop",
-                }
-            ],
-            "usage": {
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-                "total_tokens": 0,
-            },
-            "nexusgen_tool_results": tool_results,
-            "hermes_session_id": session_id,
-            "hermes_owner_id": owner_id,
+        self.write_json(
+            HTTPStatus.OK,
+            build_chat_completion_response(answer, tool_results, owner_id, session_id),
+        )
+
+    def handle_chat_run_enqueue(self) -> None:
+        if not self.is_authorized():
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                response_payload(AdapterStatus.UNAUTHORIZED, "unauthorized"),
+            )
+            return
+        try:
+            payload = self.read_json_body()
+            execution = prepare_chat_execution(payload, self.headers)
+        except ValueError as exc:
+            self.write_json(
+                HTTPStatus.BAD_REQUEST,
+                response_payload(AdapterStatus.BAD_REQUEST, str(exc)),
+            )
+            return
+        except Exception as exc:
+            self.write_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                response_payload(AdapterStatus.UPSTREAM_ERROR, str(exc)),
+            )
+            return
+
+        now = int(time.time())
+        run_id = f"cr_{uuid.uuid4().hex}"
+        run = {
+            "id": run_id,
+            "status": ChatRunStatus.QUEUED,
+            "ownerId": str(execution["owner_id"]),
+            "sessionId": str(execution["session_id"]),
+            "createdAt": now,
+            "updatedAt": now,
+            "errorKind": ChatRunErrorKind.NONE,
+            "error": "",
+            "response": None,
         }
-        self.write_json(HTTPStatus.OK, response)
+        with chat_run_lock:
+            store = read_chat_run_store()
+            store["runs"][run_id] = run
+            write_chat_run_store(store)
+        worker = threading.Thread(
+            target=execute_chat_run,
+            args=(run_id, execution),
+            name=f"chat-run-{run_id}",
+            daemon=True,
+        )
+        worker.start()
+        log_adapter(
+            "chat_run_enqueued",
+            run_id=run_id,
+            request_id=str(execution["request_id"]),
+            owner_id=str(execution["owner_id"]),
+        )
+        self.write_json(
+            HTTPStatus.ACCEPTED,
+            {
+                **public_chat_run(run),
+                "pollUrl": f"/v1/chat/runs/{run_id}",
+            },
+        )
 
     def handle_mcp_proxy(self) -> None:
-        request_id = normalize_session_id(self.headers.get(BRIDGE_CONTEXT_HEADER, ""))
+        request_id = resolve_mcp_bridge_request_id(self.headers)
         if not request_id:
             self.write_json(
                 HTTPStatus.UNAUTHORIZED,

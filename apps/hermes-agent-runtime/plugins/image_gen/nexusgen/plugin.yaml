@@ -1,5 +1,0 @@
-name: nexusgen
-version: 1.0.0
-description: NexusGen mediated image generation backend.
-author: NexusGen
-kind: backend

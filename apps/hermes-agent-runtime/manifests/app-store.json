@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "ai",
   "icon": "sparkles",
-  "version": "20260607.4",
+  "version": "20260607.9",
   "size": "Hermes Agent Docker runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
@@ -30,9 +30,9 @@
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260607.4.tar.gz",
-    "installerPackageSha256": "2d98b014a7ede06a22e5a3f89c38f53dde00981194f2c3f72a8c18a0c9ee06d4",
-    "installerPackageVersion": "20260607.4",
+    "installerPackageUrl": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260607.9.tar.gz",
+    "installerPackageSha256": "442b2f809ab12b24eb7be0f04c3efeb2f5b82efad35931a04bb265d166065b3f",
+    "installerPackageVersion": "20260607.9",
     "installerPackageArchiveType": 1,
     "skills": [
       {
@@ -40,7 +40,7 @@
         "name": "Hermes Official Skill Library",
         "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
         "category": "hermes",
-        "version": "20260607.4",
+        "version": "20260607.9",
         "enabled": true,
         "sourceType": 1,
         "trustLevel": 1,
@@ -75,7 +75,7 @@
       "name": "Hermes Official Skill Library",
       "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
       "category": "hermes",
-      "version": "20260607.4",
+      "version": "20260607.9",
       "enabled": true,
       "sourceType": 1,
       "trustLevel": 1,
@@ -124,6 +124,12 @@
     "fileGatewayAccess": 2,
     "artifactSaveMode": 2,
     "allowedToolNames": [
+      "searchLibrary",
+      "readLocalFile",
+      "readLocalFileChunk",
+      "summarizeLocalFileChunk",
+      "reduceLocalFileSummaries",
+      "readLocalImage",
       "generateImage",
       "generateWord",
       "generatePdf",
@@ -134,11 +140,7 @@
       "image.generate",
       "image.edit"
     ],
-    "allowedDomains": [
-      "generation",
-      "document",
-      "file"
-    ],
+    "allowedDomains": [],
     "deniedToolNames": [
       "writeLocalFile",
       "executeShellCommand"
