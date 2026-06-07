@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,6 +51,10 @@ LOCAL_ARTIFACT_BASE_HOME_MAX_DEPTH = 1
 LOCAL_ARTIFACT_RUNTIME_MAX_DEPTH = 6
 LOCAL_ARTIFACT_MAX_FILES = 12
 LOCAL_ARTIFACT_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+ACP_RECENT_STDERR_LIMIT = 120
+ACP_HTML_RETRY_MAX_CHARS = 3_000
+PROMPT_SCOPE_SEED_CONTEXT = 1
+PROMPT_SCOPE_CURRENT_TURN = 2
 RUNTIME_JOB_WORKER_POLL_SECONDS = 1
 RUNTIME_JOB_GIT_TIMEOUT_SECONDS = 900
 RUNTIME_JOB_MAX_SKILL_FILES = 4096
@@ -83,17 +88,23 @@ NAS_RUNTIME_INSTRUCTION = (
     "system: NexusGen runtime instruction: generated deliverables must be created "
     "through the NexusGen MCP tools. Use mcp_nexusgen_generateImage for images, "
     "mcp_nexusgen_generateWord for Word documents, mcp_nexusgen_generatePdf for PDFs, "
-    "mcp_nexusgen_generatePpt for PowerPoint files, and mcp_nexusgen_generateExcel for spreadsheets. "
+    "mcp_nexusgen_generatePpt for PowerPoint files, mcp_nexusgen_generateExcel for spreadsheets, "
+    "and mcp_nexusgen_generateHtml for HTML, H5, webpage, landing page, or infographic pages. "
+    "When calling mcp_nexusgen_generateWord or mcp_nexusgen_generatePdf, provide complete document body data: "
+    "Word must include meaningful content or sections, and PDF must include sections with non-empty content. "
+    "Never call Word or PDF generation with only title, subtitle, theme, outline, or placeholder text. "
     "If the user requests a PPT, PowerPoint, slide deck, Word, DOCX, PDF, Excel, "
-    "spreadsheet, XLSX, or generated image deliverable, you must call the matching "
+    "spreadsheet, XLSX, HTML, H5, webpage, landing page, infographic page, or generated image deliverable, you must call the matching "
     "NexusGen runtime tool before answering. You may say a tool is unavailable "
     "only after the matching NexusGen runtime tool was actually invoked and "
     "returned a failure. Never replace a requested file or image deliverable with "
     "plain text when the NexusGen capability bridge is available. "
-    "If the user asks for an HTML page, H5 page, webpage, landing page, or "
-    "interactive HTML deliverable, create a local /workspace/*.html file directly "
-    "with Hermes workspace file editing. Do not call image generation first unless "
-    "the user explicitly asks to generate images or visual assets. "
+    "For HTML/H5/webpage deliverables, call mcp_nexusgen_generateHtml with lightweight page data such as "
+    "title, brief, sections, highlights, interactions, and style. Do not pass a complete large HTML document "
+    "as the html argument. Small existing HTML snippets are allowed, but generated pages should use structured "
+    "arguments so NexusGen can create the previewable artifact. For code archives or plugin-produced deliverables, "
+    "create files inside the bounded Hermes workspace and let NexusGen import the finished runtime artifact. "
+    "Do not call image generation first unless the user explicitly asks to generate images or visual assets. "
     "When the user asks to find, open, read, summarize, or use NAS files, use the "
     "NexusGen MCP file tools instead of reading container paths directly: "
     "mcp_nexusgen_searchLibrary to locate user-visible files, then "
@@ -361,8 +372,8 @@ def copy_acp_home_seed(source_home: Path, target_home: Path) -> None:
         link_or_copy_runtime_dir(source_home, target_home, directory_name)
 
 
-def persistent_acp_home(owner_id: str) -> Path:
-    home = adapter_acp_home_root() / normalize_owner_id(owner_id)
+def persistent_acp_home(owner_id: str, session_id: str = "") -> Path:
+    home = adapter_acp_home_root() / normalize_owner_id(owner_id) / (normalize_session_id(session_id) or "_default")
     marker = home / ".adapter-acp-home-ready"
     if not marker.exists():
         copy_acp_home_seed(base_hermes_home(), home)
@@ -486,6 +497,31 @@ def normalize_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
     return messages
 
 
+def normalize_optional_messages(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    messages = [
+        message for message in (normalize_message(item) for item in value)
+        if message is not None
+    ]
+    return messages
+
+
+def current_turn_messages_from_request(payload: dict[str, Any]) -> list[dict[str, str]]:
+    messages = normalize_optional_messages(payload.get("current_turn_messages"))
+    if messages:
+        return messages
+    metadata = payload.get("metadata")
+    if isinstance(metadata, dict):
+        messages = normalize_optional_messages(metadata.get("currentTurnMessages"))
+        if messages:
+            return messages
+        messages = normalize_optional_messages(metadata.get("current_turn_messages"))
+        if messages:
+            return messages
+    return []
+
+
 def session_id_from_request(payload: dict[str, Any], headers: Any) -> str:
     explicit = normalize_session_id(payload.get("session_id"))
     if explicit:
@@ -508,8 +544,11 @@ def should_reset_session(payload: dict[str, Any], headers: Any) -> bool:
     if payload.get("reset_session") is True:
         return True
     metadata = payload.get("metadata")
-    if isinstance(metadata, dict) and metadata.get("reset_session") is True:
-        return True
+    if isinstance(metadata, dict):
+        if metadata.get("reset_session") is True:
+            return True
+        if metadata.get("resetSession") is True:
+            return True
     return str(headers.get("X-Hermes-New-Session", "")).strip() == "1"
 
 
@@ -608,12 +647,16 @@ def save_session_messages(
         store = read_session_store()
         key = session_store_key(owner_id, session_id)
         previous = store["sessions"].get(key, {})
-        store["sessions"][key] = {
+        if not isinstance(previous, dict):
+            previous = {}
+        next_session = dict(previous)
+        next_session.update({
             "owner_id": owner_id,
             "title": previous.get("title") or session_title(next_messages),
             "messages": next_messages,
             "updated_at": int(time.time()),
-        }
+        })
+        store["sessions"][key] = next_session
         write_session_store(store)
 
 
@@ -821,6 +864,32 @@ def cancel_chat_run(run_id: str, reason: str) -> dict[str, Any] | None:
         stop_acp_process_for_owner(owner_id)
     log_adapter("chat_run_cancelled", run_id=normalized)
     return public_run
+
+
+def recover_chat_runs_after_restart() -> None:
+    terminal_statuses = {ChatRunStatus.SUCCEEDED, ChatRunStatus.FAILED, ChatRunStatus.CANCELLED}
+    recovered = 0
+    with chat_run_lock:
+        store = read_chat_run_store()
+        now = int(time.time())
+        for run in store["runs"].values():
+            if not isinstance(run, dict):
+                continue
+            status = int(run.get("status") or 0)
+            if status in terminal_statuses:
+                continue
+            run.update({
+                "status": ChatRunStatus.FAILED,
+                "errorKind": ChatRunErrorKind.UPSTREAM,
+                "error": "Hermes adapter restarted before this task completed.",
+                "response": None,
+                "updatedAt": now,
+            })
+            recovered += 1
+        if recovered:
+            write_chat_run_store(store)
+    if recovered:
+        log_adapter("chat_runs_recovered_after_restart", count=recovered)
 
 
 def public_runtime_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -1419,6 +1488,9 @@ def collect_local_artifact_paths(hermes_home: Path, since: float) -> list[Path]:
                     continue
                 if not stat.st_size or stat.st_mtime < cutoff:
                     continue
+                identity = local_artifact_file_identity(file_path, stat)
+                if identity in seen:
+                    continue
                 next_total = total_bytes + stat.st_size
                 if next_total > LOCAL_ARTIFACT_MAX_TOTAL_BYTES:
                     log_adapter(
@@ -1427,10 +1499,7 @@ def collect_local_artifact_paths(hermes_home: Path, since: float) -> list[Path]:
                         max_total_bytes=LOCAL_ARTIFACT_MAX_TOTAL_BYTES,
                     )
                     return collected
-                key = str(file_path.resolve())
-                if key in seen:
-                    continue
-                seen.add(key)
+                seen.add(identity)
                 collected.append(file_path)
                 total_bytes = next_total
                 if len(collected) >= LOCAL_ARTIFACT_MAX_FILES:
@@ -1516,14 +1585,28 @@ def collect_answer_referenced_local_artifact_paths(answer: str, hermes_home: Pat
         resolved = resolve_local_artifact_reference(segment, roots)
         if resolved is None:
             continue
-        key = str(resolved)
-        if key in seen:
+        try:
+            stat = resolved.stat()
+        except Exception:
             continue
-        seen.add(key)
+        identity = local_artifact_file_identity(resolved, stat)
+        if identity in seen:
+            continue
+        seen.add(identity)
         collected.append(resolved)
         if len(collected) >= LOCAL_ARTIFACT_MAX_FILES:
             break
     return collected
+
+
+def local_artifact_file_identity(file_path: Path, stat: os.stat_result | None = None) -> str:
+    try:
+        current_stat = stat or file_path.stat()
+        if current_stat.st_ino:
+            return f"inode:{current_stat.st_dev}:{current_stat.st_ino}:{current_stat.st_size}"
+        return f"path:{file_path.resolve()}:{current_stat.st_size}:{current_stat.st_mtime_ns}"
+    except Exception:
+        return f"path:{file_path}"
 
 
 def merge_local_artifact_paths(*groups: list[Path]) -> list[Path]:
@@ -1539,6 +1622,9 @@ def merge_local_artifact_paths(*groups: list[Path]) -> list[Path]:
                 continue
             if not resolved.is_file() or not stat.st_size:
                 continue
+            identity = local_artifact_file_identity(resolved, stat)
+            if identity in seen:
+                continue
             next_total = total_bytes + stat.st_size
             if next_total > LOCAL_ARTIFACT_MAX_TOTAL_BYTES:
                 log_adapter(
@@ -1546,10 +1632,7 @@ def merge_local_artifact_paths(*groups: list[Path]) -> list[Path]:
                     max_total_bytes=LOCAL_ARTIFACT_MAX_TOTAL_BYTES,
                 )
                 return merged
-            key = str(resolved)
-            if key in seen:
-                continue
-            seen.add(key)
+            seen.add(identity)
             merged.append(resolved)
             total_bytes = next_total
             if len(merged) >= LOCAL_ARTIFACT_MAX_FILES:
@@ -1658,6 +1741,53 @@ def remove_imported_local_paths(answer: str, paths: list[Path]) -> str:
         for value in {str(file_path), f"`{file_path}`"}:
             cleaned = cleaned.replace(value, "")
     return cleaned.strip()
+
+
+def prompt_requests_html_deliverable(prompt: str) -> bool:
+    text = str(prompt or "").lower()
+    markers = (
+        "html",
+        ".html",
+        " h5",
+        "webpage",
+        "landing page",
+        "网页",
+        "页面",
+        "单页",
+        "h5",
+    )
+    return any(marker in text for marker in markers)
+
+
+def acp_html_write_failed(stderr_text: str, answer: str) -> bool:
+    text = f"{stderr_text}\n{answer}".lower()
+    failure_markers = (
+        "unrepairable tool_call arguments",
+        "response truncated",
+        "finish_reason='length'",
+        'finish_reason="length"',
+        "worker task timeout",
+        "tool_call arguments",
+    )
+    return any(marker in text for marker in failure_markers)
+
+
+def compact_html_retry_prompt(original_prompt: str) -> str:
+    trimmed = str(original_prompt or "").strip()
+    if len(trimmed) > ACP_HTML_RETRY_MAX_CHARS:
+        trimmed = trimmed[-ACP_HTML_RETRY_MAX_CHARS:]
+    return (
+        "The previous HTML file write failed because the write_file tool call content was too large or truncated. "
+        "Retry the same user request as a compact complete HTML artifact. "
+        "Create exactly one .html file inside /workspace. "
+        "Keep the entire HTML content under 12000 characters. "
+        "Do not embed base64 assets, large inline libraries, Google resources, or long placeholder text. "
+        "If the page still needs substantial markup, write it through code or chunked file writes instead of one large write_file content argument. "
+        "Use concise CSS and JavaScript only when necessary. "
+        "After the file is written, reply briefly that the draft is ready; do not paste the HTML source.\n\n"
+        "Original request context:\n"
+        f"{trimmed}"
+    )
 
 
 def remember_tool_result(request_id: str, capability_id: str, data: dict[str, Any]) -> None:
@@ -2025,6 +2155,7 @@ class AcpProcess:
         self.next_id = 1
         self.pending: dict[int, AcpRequest] = {}
         self.turns: dict[str, AcpTurn] = {}
+        self.recent_stderr: deque[str] = deque(maxlen=ACP_RECENT_STDERR_LIMIT)
         self.last_used_at = time.time()
         self.mcp_failed = False
         self.process = self.start_process()
@@ -2166,12 +2297,22 @@ class AcpProcess:
         for line in stderr:
             text = line.strip()
             if text:
+                with self.lock:
+                    self.recent_stderr.append(text)
                 if (
                     "MCP server 'nexusgen' failed after" in text
                     or "MCP server 'nexusgen' is not connected" in text
                 ):
                     self.mcp_failed = True
                 log_adapter("acp_stderr", owner_id=self.owner_id, preview=text[:240])
+
+    def clear_recent_stderr(self) -> None:
+        with self.lock:
+            self.recent_stderr.clear()
+
+    def recent_stderr_text(self) -> str:
+        with self.lock:
+            return "\n".join(self.recent_stderr)
 
     def handle_message(self, message: dict[str, Any]) -> None:
         response_id = message.get("id")
@@ -2256,6 +2397,7 @@ class AcpProcess:
     def prompt(self, acp_session_id: str, prompt: str) -> str:
         turn = AcpTurn(acp_session_id)
         self.turns[acp_session_id] = turn
+        self.clear_recent_stderr()
         try:
             self.call(
                 "session/prompt",
@@ -2270,25 +2412,67 @@ class AcpProcess:
             self.turns.pop(acp_session_id, None)
 
 
-def acp_process_for_owner(owner_id: str) -> AcpProcess:
+def acp_process_key(owner_id: str, session_id: str = "") -> str:
+    return session_store_key(normalize_owner_id(owner_id), normalize_session_id(session_id) or "_default")
+
+
+def acp_process_for_context(owner_id: str, session_id: str) -> AcpProcess:
     normalized_owner = normalize_owner_id(owner_id)
+    normalized_session = normalize_session_id(session_id)
+    process_key = acp_process_key(normalized_owner, normalized_session)
     with acp_process_lock:
-        existing = acp_owner_processes.get(normalized_owner)
+        existing = acp_owner_processes.get(process_key)
         if existing is not None and existing.is_healthy():
             existing.last_used_at = time.time()
             return existing
         if existing is not None:
             existing.stop()
-        process = AcpProcess(normalized_owner, persistent_acp_home(normalized_owner))
-        acp_owner_processes[normalized_owner] = process
+        process = AcpProcess(normalized_owner, persistent_acp_home(normalized_owner, normalized_session))
+        acp_owner_processes[process_key] = process
         return process
+
+
+def stop_acp_process_for_context(owner_id: str, session_id: str) -> None:
+    normalized_owner = normalize_owner_id(owner_id)
+    process_key = acp_process_key(normalized_owner, session_id)
+    with acp_process_lock:
+        process = acp_owner_processes.pop(process_key, None)
+    if process is not None:
+        process.stop()
+
+
+def clear_acp_session_mapping(owner_id: str, session_id: str) -> None:
+    normalized_owner = normalize_owner_id(owner_id)
+    normalized_session = normalize_session_id(session_id)
+    if not normalized_session:
+        return
+    with session_lock:
+        store = read_session_store()
+        key = session_store_key(normalized_owner, normalized_session)
+        raw_session = store["sessions"].get(key)
+        if isinstance(raw_session, dict):
+            raw_session.pop("acp_session_id", None)
+            raw_session["updated_at"] = int(time.time())
+            write_session_store(store)
+
+
+def reset_acp_session_context(owner_id: str, session_id: str) -> None:
+    normalized_owner = normalize_owner_id(owner_id)
+    normalized_session = normalize_session_id(session_id)
+    stop_acp_process_for_context(normalized_owner, normalized_session)
+    clear_acp_session_mapping(normalized_owner, normalized_session)
+    acp_home = persistent_acp_home(normalized_owner, normalized_session)
+    if acp_home.exists():
+        shutil.rmtree(acp_home, ignore_errors=True)
 
 
 def stop_acp_process_for_owner(owner_id: str) -> None:
     normalized_owner = normalize_owner_id(owner_id)
+    prefix = f"{normalized_owner}/"
     with acp_process_lock:
-        process = acp_owner_processes.pop(normalized_owner, None)
-    if process is not None:
+        keys = [key for key in acp_owner_processes if key.startswith(prefix)]
+        processes = [acp_owner_processes.pop(key) for key in keys]
+    for process in processes:
         process.stop()
 
 
@@ -2315,18 +2499,44 @@ def run_hermes_acp(
         global_slot_acquired = True
         started_at = time.time()
         set_active_acp_bridge_context(owner_id, request_id)
-        acp_process = acp_process_for_owner(owner_id)
+        if reset:
+            stop_acp_process_for_context(owner_id, session_id)
+        acp_process = acp_process_for_context(owner_id, session_id)
         acp_session_id = acp_process.ensure_session(owner_id, session_id, request_id, reset)
         answer = acp_process.prompt(acp_session_id, prompt)
+        stderr_text = acp_process.recent_stderr_text()
         answer_status = classify_hermes_answer(answer)
         if answer_status == HermesAnswerStatus.UPSTREAM_BUSY:
             raise RuntimeBusyError("Hermes runtime is waiting on busy AI capacity.")
         imported_paths = import_local_artifacts(
             request_id,
-            persistent_acp_home(owner_id),
+            persistent_acp_home(owner_id, session_id),
             started_at - LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS,
             answer,
         )
+        if (
+            not imported_paths
+            and prompt_requests_html_deliverable(prompt)
+            and acp_html_write_failed(stderr_text, answer)
+        ):
+            log_adapter("hermes_acp_html_compact_retry", request_id=request_id)
+            reset_acp_session_context(owner_id, session_id)
+            retry_started_at = time.time()
+            retry_process = acp_process_for_context(owner_id, session_id)
+            retry_acp_session_id = retry_process.ensure_session(owner_id, session_id, request_id, True)
+            retry_answer = retry_process.prompt(retry_acp_session_id, compact_html_retry_prompt(prompt))
+            retry_answer_status = classify_hermes_answer(retry_answer)
+            if retry_answer_status == HermesAnswerStatus.UPSTREAM_BUSY:
+                raise RuntimeBusyError("Hermes runtime is waiting on busy AI capacity.")
+            retry_imported_paths = import_local_artifacts(
+                request_id,
+                persistent_acp_home(owner_id, session_id),
+                retry_started_at - LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS,
+                retry_answer,
+            )
+            if retry_imported_paths:
+                answer = retry_answer
+                imported_paths = retry_imported_paths
         log_adapter(
             "hermes_acp_completed",
             request_id=request_id,
@@ -2493,6 +2703,7 @@ def build_chat_completion_response(
 
 def prepare_chat_execution(payload: dict[str, Any], headers: Any) -> dict[str, Any]:
     incoming_messages = normalize_messages(payload)
+    current_turn_messages = current_turn_messages_from_request(payload)
     session_id = session_id_from_request(payload, headers)
     owner_id = session_owner_from_request(payload, headers)
     reset = should_reset_session(payload, headers)
@@ -2501,13 +2712,38 @@ def prepare_chat_execution(payload: dict[str, Any], headers: Any) -> dict[str, A
     if reset and session_id:
         reset_session_home(owner_id, session_id)
     effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
+    acp_resume_session_id = ""
+    if HERMES_RUNTIME_PROTOCOL == HermesRuntimeProtocol.ACP and not reset:
+        acp_resume_session_id = acp_session_id_for(owner_id, session_id)
+    prompt_messages = (
+        current_turn_messages
+        if acp_resume_session_id and current_turn_messages
+        else effective_messages
+    )
+    prompt_scope = (
+        PROMPT_SCOPE_CURRENT_TURN
+        if prompt_messages is current_turn_messages
+        else PROMPT_SCOPE_SEED_CONTEXT
+    )
+    log_adapter(
+        "hermes_prompt_scope_selected",
+        request_id=request_id,
+        owner_id=owner_id,
+        session_id=bool(session_id),
+        prompt_scope=prompt_scope,
+        incoming_messages=len(incoming_messages),
+        current_turn_messages=len(current_turn_messages),
+        effective_messages=len(effective_messages),
+        acp_resume=bool(acp_resume_session_id),
+        reset=reset,
+    )
     return {
         "request_id": request_id,
         "session_id": session_id,
         "owner_id": owner_id,
         "reset": reset,
         "effective_messages": effective_messages,
-        "prompt": render_prompt(effective_messages),
+        "prompt": render_prompt(prompt_messages),
     }
 
 
@@ -2954,6 +3190,7 @@ class HermesApiHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    recover_chat_runs_after_restart()
     start_runtime_job_worker()
     server = ThreadingHTTPServer((API_SERVER_HOST, API_SERVER_PORT), HermesApiHandler)
     server.serve_forever()

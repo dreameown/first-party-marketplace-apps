@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "ai",
   "icon": "sparkles",
-  "version": "20260607.12",
+  "version": "20260608.7",
   "size": "Hermes Agent Docker runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
@@ -30,9 +30,9 @@
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260607.12.tar.gz",
-    "installerPackageSha256": "02e162d8c2938b6e00866a4b6a29043298f92d1cdbf57e0b8d55a55b41fa1e29",
-    "installerPackageVersion": "20260607.12",
+    "installerPackageUrl": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260608.7.tar.gz",
+    "installerPackageSha256": "51fcd54c3ff630fda97ae3eaf140d262fa1ebacc5e37d01ea8c11f963faf3564",
+    "installerPackageVersion": "20260608.7",
     "installerPackageArchiveType": 1,
     "skills": [
       {
@@ -40,7 +40,7 @@
         "name": "Hermes Official Skill Library",
         "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
         "category": "hermes",
-        "version": "20260607.12",
+        "version": "20260608.7",
         "enabled": true,
         "sourceType": 1,
         "trustLevel": 1,
@@ -75,7 +75,7 @@
       "name": "Hermes Official Skill Library",
       "description": "Loads Hermes official optional skills from the official source inside the Hermes app runtime only.",
       "category": "hermes",
-      "version": "20260607.12",
+      "version": "20260608.7",
       "enabled": true,
       "sourceType": 1,
       "trustLevel": 1,
@@ -134,7 +134,8 @@
       "generateWord",
       "generatePdf",
       "generatePpt",
-      "generateExcel"
+      "generateExcel",
+      "generateHtml"
     ],
     "allowedIntents": [
       "image.generate",

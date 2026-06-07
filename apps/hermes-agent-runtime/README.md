@@ -24,7 +24,7 @@ One sidecar proxy bridges the NAS AI gateway Unix socket to a compose-internal H
 
 The proxy sidecar mounts `/run/nas` read-only. Raw file-gateway access is not exposed directly to Hermes because `file-gateway` is user scoped through request headers. User data access should be mediated by NexusGen with a per-run scoped token or by copying explicitly selected attachments into `/workspace`.
 
-Hermes output artifacts stay in `/workspace` until the user explicitly saves or exports them into their NAS files.
+Hermes and its plugins may create deliverables inside `/workspace`. NexusGen imports completed runtime artifacts as drafts so the user receives preview, download, and save actions without giving Hermes direct write access to user-managed files.
 
 The browser/API path runs Hermes through ACP. For each browser turn,
 `hermes-api-adapter` resumes or creates an owner-scoped ACP session and registers
