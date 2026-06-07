@@ -69,6 +69,20 @@ POST /api/capabilities/-/runtime-access/{runtimeInstallId}/{capabilityId}/invoke
 该 API 每次按当前 registry 和 runtime policy 计算结果。先安装 runtime、后安装能力
 应用时，不需要重新安装 runtime。
 
+标准 MCP runtime 使用同一套内核能力，通过薄 MCP Adapter 暴露：
+
+```http
+POST /api/mcp/{runtimeInstallId}
+```
+
+MCP Adapter 只做 JSON-RPC/MCP 工具协议转换：
+
+- `tools/list` -> runtime access capability list
+- `tools/call` -> runtime access invoke
+- tool result -> MCP `content` + `structuredContent`
+
+权限、审计、队列、artifact、filegateway 仍由能力内核处理。
+
 ## Execution
 
 统一调用链：

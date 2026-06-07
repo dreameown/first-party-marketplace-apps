@@ -30,10 +30,14 @@ HERMES_COMMAND_MAX_CONCURRENCY = 2
 HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS = 20
 HERMES_USER_RUN_MAX_CONCURRENCY = 1
 HERMES_USER_RUN_BUSY_WAIT_SECONDS = 0
+ACP_REQUEST_TIMEOUT_SECONDS = 60
+ACP_PROMPT_TIMEOUT_SECONDS = HERMES_COMMAND_TIMEOUT_SECONDS
+ACP_PROCESS_START_TIMEOUT_SECONDS = 20
 API_SERVER_HOST = "0.0.0.0"
 API_SERVER_PORT = 8642
 BRIDGE_CONTEXT_TTL_SECONDS = 240
 BRIDGE_CONTEXT_HEADER = "X-Nas-Bridge-Request-Id"
+ACP_MCP_SERVER_NAME = "nexusgen"
 LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS = 2
 LOCAL_ARTIFACT_BASE_HOME_MAX_DEPTH = 1
 LOCAL_ARTIFACT_RUNTIME_MAX_DEPTH = 6
@@ -70,13 +74,16 @@ SYSTEM_API_BASE_URL = os.environ.get("NAS_SYSTEM_API_BASE_URL", "http://nas-host
 APP_MANIFEST_PATH = Path(os.environ.get("NAS_HERMES_APP_MANIFEST_PATH", "/opt/nas/hermes-app-manifest.json"))
 NAS_RUNTIME_INSTRUCTION = (
     "system: NexusGen runtime instruction: generated deliverables must be created "
-    "through the nas_capabilities tools. Use nas_generate_image for images, "
-    "nas_generate_word for Word documents, nas_generate_pdf for PDFs, "
-    "nas_generate_ppt for PowerPoint files, and nas_generate_excel for spreadsheets. "
+    "through the NexusGen MCP tools. Use mcp_nexusgen_generateImage for images, "
+    "mcp_nexusgen_generateWord for Word documents, mcp_nexusgen_generatePdf for PDFs, "
+    "mcp_nexusgen_generatePpt for PowerPoint files, and mcp_nexusgen_generateExcel for spreadsheets. "
+    "If the runtime exposes legacy nas_capabilities tools instead, use the matching "
+    "nas_generate_image, nas_generate_word, nas_generate_pdf, nas_generate_ppt, "
+    "or nas_generate_excel tool. "
     "If the user requests a PPT, PowerPoint, slide deck, Word, DOCX, PDF, Excel, "
     "spreadsheet, XLSX, or generated image deliverable, you must call the matching "
-    "nas_capabilities tool before answering. You may say a tool is unavailable "
-    "only after the matching nas_capabilities tool was actually invoked and "
+    "NexusGen runtime tool before answering. You may say a tool is unavailable "
+    "only after the matching NexusGen runtime tool was actually invoked and "
     "returned a failure. Never replace a requested file or image deliverable with "
     "plain text when the NexusGen capability bridge is available. "
     "For every network request, package download, web lookup, repository fetch, "
@@ -91,10 +98,10 @@ NAS_RUNTIME_INSTRUCTION = (
     "use Baidu as the default search engine at https://www.baidu.com/s?wd=. "
     "For slow runtime operations such as Hermes skill installation from Git, "
     "repository cloning, dependency installation, or package downloads, use "
-    "nas_enqueue_runtime_job and nas_get_runtime_job. Do not run those slow "
-    "operations synchronously inside the main agent turn. "
+    "the NexusGen runtime job tools when they are exposed. Do not run those "
+    "slow operations synchronously inside the main agent turn. "
     "Do not present /workspace paths, local container paths, or job IDs as final "
-    "deliverables. After a nas_capabilities tool returns a generated artifact or "
+    "deliverables. After a NexusGen runtime tool returns a generated artifact or "
     "draft file, summarize that the draft is ready for preview, download, and "
     "manual save in NexusGen. If a NexusGen capability is unavailable, report that "
     "capability issue directly and do not recommend FAL, Nous Portal, external "
@@ -146,6 +153,12 @@ class RuntimeJobStatus:
     FAILED = 4
 
 
+class HermesRuntimeProtocol:
+    ACP = 1
+    CLI = 2
+
+
+HERMES_RUNTIME_PROTOCOL = HermesRuntimeProtocol.ACP
 session_lock = threading.Lock()
 bridge_context_lock = threading.Lock()
 runtime_job_lock = threading.Lock()
@@ -154,6 +167,8 @@ bridge_contexts: dict[str, dict[str, Any]] = {}
 hermes_command_semaphore = threading.BoundedSemaphore(HERMES_COMMAND_MAX_CONCURRENCY)
 user_run_lock = threading.Lock()
 user_run_semaphores: dict[str, threading.BoundedSemaphore] = {}
+acp_process_lock = threading.Lock()
+acp_owner_processes: dict[str, "AcpProcess"] = {}
 
 
 def session_store_path() -> Path:
@@ -170,6 +185,10 @@ def base_hermes_home() -> Path:
 
 def adapter_session_home_root() -> Path:
     return base_hermes_home() / "adapter-session-homes"
+
+
+def adapter_acp_home_root() -> Path:
+    return base_hermes_home() / "adapter-acp-homes"
 
 
 def normalize_session_id(value: Any) -> str:
@@ -219,6 +238,36 @@ def copy_home_seed(source_home: Path, target_home: Path) -> None:
         target_dir = target_home / directory_name
         if source_dir.is_dir() and not target_dir.exists():
             shutil.copytree(source_dir, target_dir, symlinks=True)
+
+
+def link_or_copy_runtime_dir(source_home: Path, target_home: Path, directory_name: str) -> None:
+    source_dir = source_home / directory_name
+    target_dir = target_home / directory_name
+    if not source_dir.is_dir() or target_dir.exists():
+        return
+    try:
+        target_dir.symlink_to(source_dir, target_is_directory=True)
+    except OSError:
+        shutil.copytree(source_dir, target_dir, symlinks=True)
+
+
+def copy_acp_home_seed(source_home: Path, target_home: Path) -> None:
+    target_home.mkdir(parents=True, exist_ok=True)
+    for file_name in ("config.yaml", ".env", "SOUL.md", "channel_directory.json"):
+        source = source_home / file_name
+        if source.is_file():
+            shutil.copy2(source, target_home / file_name)
+    for directory_name in ("skills", "plugins"):
+        link_or_copy_runtime_dir(source_home, target_home, directory_name)
+
+
+def persistent_acp_home(owner_id: str) -> Path:
+    home = adapter_acp_home_root() / normalize_owner_id(owner_id)
+    marker = home / ".adapter-acp-home-ready"
+    if not marker.exists():
+        copy_acp_home_seed(base_hermes_home(), home)
+        marker.write_text(str(int(time.time())), encoding="utf-8")
+    return home
 
 
 def persistent_hermes_home(owner_id: str, session_id: str) -> Path:
@@ -354,6 +403,14 @@ def reset_session_home(owner_id: str, session_id: str) -> None:
     home = adapter_session_home_root() / owner_id / session_id
     if home.exists():
         shutil.rmtree(home, ignore_errors=True)
+    with session_lock:
+        store = read_session_store()
+        key = session_store_key(owner_id, session_id)
+        raw_session = store["sessions"].get(key)
+        if isinstance(raw_session, dict):
+            raw_session.pop("acp_session_id", None)
+            raw_session["updated_at"] = int(time.time())
+            write_session_store(store)
 
 
 def session_title(messages: list[dict[str, str]]) -> str:
@@ -408,6 +465,33 @@ def save_session_messages(
             "messages": next_messages,
             "updated_at": int(time.time()),
         }
+        write_session_store(store)
+
+
+def acp_session_id_for(owner_id: str, session_id: str) -> str:
+    if not session_id:
+        return ""
+    with session_lock:
+        store = read_session_store()
+        raw_session = store["sessions"].get(session_store_key(owner_id, session_id), {})
+        if not isinstance(raw_session, dict) or raw_session.get("owner_id") != owner_id:
+            return ""
+        return normalize_session_id(raw_session.get("acp_session_id"))
+
+
+def save_acp_session_id(owner_id: str, session_id: str, acp_session_id: str) -> None:
+    if not session_id or not acp_session_id:
+        return
+    with session_lock:
+        store = read_session_store()
+        key = session_store_key(owner_id, session_id)
+        previous = store["sessions"].get(key, {})
+        if not isinstance(previous, dict):
+            previous = {}
+        previous["owner_id"] = owner_id
+        previous["acp_session_id"] = normalize_session_id(acp_session_id)
+        previous["updated_at"] = int(time.time())
+        store["sessions"][key] = previous
         write_session_store(store)
 
 
@@ -1001,6 +1085,125 @@ def collect_local_artifact_paths(hermes_home: Path, since: float) -> list[Path]:
     return collected
 
 
+def normalize_local_artifact_reference(value: str) -> str:
+    cleaned = str(value or "").strip()
+    trailing = "`'\".,;:，。；：、)]}）】》"
+    leading = "`'\"([{（【《"
+    return cleaned.strip(leading).strip(trailing).strip()
+
+
+def artifact_reference_roots(hermes_home: Path) -> list[Path]:
+    roots: list[Path] = []
+    for root, _depth in artifact_scan_roots(hermes_home):
+        try:
+            resolved = root.resolve()
+        except Exception:
+            resolved = root
+        if resolved not in roots:
+            roots.append(resolved)
+    return roots
+
+
+def resolve_local_artifact_reference(value: str, roots: list[Path]) -> Path | None:
+    cleaned = normalize_local_artifact_reference(value)
+    if not cleaned:
+        return None
+    path = Path(cleaned)
+    if not path.is_absolute() or not is_local_artifact_path(path):
+        return None
+    try:
+        resolved = path.resolve()
+        stat = resolved.stat()
+    except Exception:
+        return None
+    if not resolved.is_file() or not stat.st_size:
+        return None
+    for root in roots:
+        if path_inside_root(resolved, root):
+            return resolved
+    return None
+
+
+def answer_path_segments(answer: str, roots: list[Path]) -> list[str]:
+    text = str(answer or "")
+    if not text:
+        return []
+    root_markers: list[str] = []
+    for root in roots:
+        for marker in {str(root), root.as_posix()}:
+            if marker and marker not in root_markers:
+                root_markers.append(marker)
+
+    segments: list[str] = []
+    code_parts = text.split("`")
+    for index, part in enumerate(code_parts):
+        if index % 2 == 1:
+            segments.append(part)
+
+    delimiters = set("\r\n\t`\"'<>")
+    for marker in root_markers:
+        start = 0
+        while True:
+            found = text.find(marker, start)
+            if found < 0:
+                break
+            end = found
+            while end < len(text) and text[end] not in delimiters:
+                end += 1
+            segments.append(text[found:end])
+            start = end + 1
+    return segments
+
+
+def collect_answer_referenced_local_artifact_paths(answer: str, hermes_home: Path) -> list[Path]:
+    roots = artifact_reference_roots(hermes_home)
+    collected: list[Path] = []
+    seen: set[str] = set()
+    for segment in answer_path_segments(answer, roots):
+        resolved = resolve_local_artifact_reference(segment, roots)
+        if resolved is None:
+            continue
+        key = str(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        collected.append(resolved)
+        if len(collected) >= LOCAL_ARTIFACT_MAX_FILES:
+            break
+    return collected
+
+
+def merge_local_artifact_paths(*groups: list[Path]) -> list[Path]:
+    merged: list[Path] = []
+    seen: set[str] = set()
+    total_bytes = 0
+    for group in groups:
+        for file_path in group:
+            try:
+                resolved = file_path.resolve()
+                stat = resolved.stat()
+            except Exception:
+                continue
+            if not resolved.is_file() or not stat.st_size:
+                continue
+            next_total = total_bytes + stat.st_size
+            if next_total > LOCAL_ARTIFACT_MAX_TOTAL_BYTES:
+                log_adapter(
+                    "local_artifact_merge_limit_reached",
+                    max_total_bytes=LOCAL_ARTIFACT_MAX_TOTAL_BYTES,
+                )
+                return merged
+            key = str(resolved)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(resolved)
+            total_bytes = next_total
+            if len(merged) >= LOCAL_ARTIFACT_MAX_FILES:
+                return merged
+    return merged
+
+
 def draft_file_from_artifact_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": item.get("name"),
@@ -1058,8 +1261,11 @@ def import_local_artifact(request_id: str, file_path: Path) -> dict[str, Any] | 
     return data if isinstance(data, dict) else None
 
 
-def import_local_artifacts(request_id: str, hermes_home: Path, since: float) -> list[Path]:
-    paths = collect_local_artifact_paths(hermes_home, since)
+def import_local_artifacts(request_id: str, hermes_home: Path, since: float, answer: str) -> list[Path]:
+    paths = merge_local_artifact_paths(
+        collect_answer_referenced_local_artifact_paths(answer, hermes_home),
+        collect_local_artifact_paths(hermes_home, since),
+    )
     items: list[dict[str, Any]] = []
     imported_paths: list[Path] = []
     for file_path in paths:
@@ -1315,6 +1521,72 @@ def invoke_runtime_capability(
     return data
 
 
+def proxy_mcp_payload(request_id: str, payload: Any) -> Any:
+    context = bridge_context(request_id)
+    if context is None:
+        raise PermissionError("runtime MCP bridge context is missing or expired")
+    path = "/api/mcp/agent.hermes-runtime"
+    url = f"{SYSTEM_API_BASE_URL}{path}"
+    request_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = Request(url, data=request_body, method="POST")
+    request.add_header("Content-Type", JSON_CONTENT_TYPE)
+    add_bridge_auth_headers(request, context, "POST", path)
+    try:
+        with urlopen(request, timeout=600) as response:
+            response_body = response.read().decode("utf-8")
+    except HTTPError as exc:
+        response_body = exc.read().decode("utf-8", errors="replace")
+        log_adapter(
+            "mcp_proxy_upstream_http_error",
+            request_id=request_id,
+            status=exc.code,
+            body_preview=response_body[:240],
+        )
+        raise RuntimeError(f"NexusGen MCP request failed: HTTP {exc.code} {response_body}") from exc
+    except Exception as exc:
+        log_adapter("mcp_proxy_upstream_error", request_id=request_id, error_type=type(exc).__name__)
+        raise RuntimeError(f"NexusGen MCP request failed: {exc}") from exc
+    if not response_body.strip() and not json_rpc_has_id(payload):
+        return {}
+    data = json.loads(response_body or "{}")
+    if not isinstance(data, (dict, list)):
+        raise RuntimeError("NexusGen MCP response must be a JSON object or array")
+    payload_items = payload if isinstance(payload, list) else [payload]
+    response_items = data if isinstance(data, list) else [data]
+    for payload_item, response_item in zip(payload_items, response_items):
+        if not isinstance(payload_item, dict) or not isinstance(response_item, dict):
+            continue
+        if str(payload_item.get("method") or "") != "tools/call":
+            continue
+        result = response_item.get("result")
+        if not isinstance(result, dict):
+            continue
+        structured = result.get("structuredContent")
+        if not isinstance(structured, dict):
+            continue
+        params = payload_item.get("params")
+        tool_name = ""
+        if isinstance(params, dict):
+            tool_name = str(params.get("name") or "")
+        remember_tool_result(request_id, tool_name or "mcp_tool", structured)
+    return data
+
+
+def json_rpc_has_id(payload: Any) -> bool:
+    if isinstance(payload, list):
+        return any(isinstance(item, dict) and "id" in item for item in payload)
+    return isinstance(payload, dict) and "id" in payload
+
+
+def acp_mcp_server(request_id: str) -> dict[str, Any]:
+    return {
+        "type": "http",
+        "name": ACP_MCP_SERVER_NAME,
+        "url": f"http://127.0.0.1:{API_SERVER_PORT}/v1/mcp",
+        "headers": [{"name": BRIDGE_CONTEXT_HEADER, "value": request_id}],
+    }
+
+
 def classify_hermes_answer(answer: str) -> int:
     normalized = answer.lower()
     if "api call failed" in normalized and "http 429" in normalized:
@@ -1322,6 +1594,309 @@ def classify_hermes_answer(answer: str) -> int:
     if "upstream http 429" in normalized:
         return HermesAnswerStatus.UPSTREAM_BUSY
     return HermesAnswerStatus.OK
+
+
+class AcpRequest:
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.response: dict[str, Any] | None = None
+
+
+class AcpTurn:
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        self.messages: list[str] = []
+        self.thinking: list[str] = []
+        self.tools: list[dict[str, Any]] = []
+
+
+class AcpProcess:
+    def __init__(self, owner_id: str, hermes_home: Path) -> None:
+        self.owner_id = normalize_owner_id(owner_id)
+        self.hermes_home = hermes_home
+        self.lock = threading.Lock()
+        self.next_id = 1
+        self.pending: dict[int, AcpRequest] = {}
+        self.turns: dict[str, AcpTurn] = {}
+        self.last_used_at = time.time()
+        self.process = self.start_process()
+        self.reader = threading.Thread(target=self.read_stdout_loop, name=f"acp-reader-{self.owner_id}", daemon=True)
+        self.reader.start()
+        self.stderr_reader = threading.Thread(
+            target=self.read_stderr_loop,
+            name=f"acp-stderr-{self.owner_id}",
+            daemon=True,
+        )
+        self.stderr_reader.start()
+        self.initialize()
+
+    def start_process(self) -> subprocess.Popen[str]:
+        env = os.environ.copy()
+        env["HERMES_HOME"] = str(self.hermes_home)
+        env.pop("API_SERVER_KEY", None)
+        command = ["/opt/hermes/.venv/bin/hermes", "acp"]
+        process = subprocess.Popen(
+            command,
+            cwd=os.environ.get("NAS_HERMES_WORKSPACE_DIR", "/workspace"),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        log_adapter("acp_process_started", owner_id=self.owner_id)
+        return process
+
+    def initialize(self) -> None:
+        self.call(
+            "initialize",
+            {
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": {"readTextFile": False, "writeTextFile": False},
+                    "terminal": False,
+                },
+                "clientInfo": {"name": "nexusgen-hermes-adapter", "version": "1"},
+            },
+            timeout=ACP_PROCESS_START_TIMEOUT_SECONDS,
+        )
+
+    def is_alive(self) -> bool:
+        return self.process.poll() is None
+
+    def stop(self) -> None:
+        if self.process.poll() is not None:
+            return
+        try:
+            self.process.terminate()
+            self.process.wait(timeout=5)
+        except Exception:
+            try:
+                self.process.kill()
+            except Exception:
+                pass
+
+    def next_request_id(self) -> int:
+        with self.lock:
+            request_id = self.next_id
+            self.next_id += 1
+            return request_id
+
+    def send_payload(self, payload: dict[str, Any]) -> None:
+        if self.process.stdin is None:
+            raise RuntimeError("Hermes ACP stdin is unavailable")
+        line = json.dumps(payload, ensure_ascii=False)
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
+    def call(self, method: str, params: dict[str, Any], timeout: int = ACP_REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
+        if not self.is_alive():
+            raise RuntimeError("Hermes ACP process is not running")
+        request_id = self.next_request_id()
+        request = AcpRequest()
+        with self.lock:
+            self.pending[request_id] = request
+        self.send_payload({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": method,
+            "params": params,
+        })
+        if not request.event.wait(timeout):
+            with self.lock:
+                self.pending.pop(request_id, None)
+            raise TimeoutError(f"Hermes ACP request timed out: {method}")
+        response = request.response or {}
+        if "error" in response:
+            raise RuntimeError(json.dumps(response["error"], ensure_ascii=False))
+        result = response.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def respond(self, request_id: Any, result: dict[str, Any]) -> None:
+        self.send_payload({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def read_stdout_loop(self) -> None:
+        stdout = self.process.stdout
+        if stdout is None:
+            return
+        for line in stdout:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                message = json.loads(text)
+            except json.JSONDecodeError:
+                log_adapter("acp_stdout_non_json", owner_id=self.owner_id, preview=text[:240])
+                continue
+            if not isinstance(message, dict):
+                continue
+            self.handle_message(message)
+
+    def read_stderr_loop(self) -> None:
+        stderr = self.process.stderr
+        if stderr is None:
+            return
+        for line in stderr:
+            text = line.strip()
+            if text:
+                log_adapter("acp_stderr", owner_id=self.owner_id, preview=text[:240])
+
+    def handle_message(self, message: dict[str, Any]) -> None:
+        response_id = message.get("id")
+        method = str(message.get("method") or "")
+        if response_id is not None and not method:
+            try:
+                request_id = int(response_id)
+            except (TypeError, ValueError):
+                return
+            with self.lock:
+                request = self.pending.pop(request_id, None)
+            if request is not None:
+                request.response = message
+                request.event.set()
+            return
+        if method == "session/update":
+            params = message.get("params")
+            if isinstance(params, dict):
+                self.handle_session_update(params)
+            return
+        if method == "session/request_permission":
+            self.respond(response_id, {"outcome": {"outcome": "selected", "optionId": "allow-once"}})
+
+    def handle_session_update(self, params: dict[str, Any]) -> None:
+        session_id = normalize_session_id(params.get("sessionId") or params.get("session_id"))
+        update = params.get("update")
+        if not session_id or not isinstance(update, dict):
+            return
+        turn = self.turns.get(session_id)
+        if turn is None:
+            return
+        update_type = str(update.get("sessionUpdate") or update.get("session_update") or "")
+        content = update.get("content")
+        if update_type == "agent_message_chunk":
+            text = ""
+            if isinstance(content, dict):
+                text = str(content.get("text") or "")
+            elif isinstance(content, str):
+                text = content
+            if text:
+                turn.messages.append(text)
+        elif update_type in {"agent_thought_chunk", "agent_thought"}:
+            if isinstance(content, dict):
+                text = str(content.get("text") or "")
+                if text:
+                    turn.thinking.append(text)
+        elif update_type in {"tool_call", "tool_call_start", "tool_call_complete"}:
+            turn.tools.append(update)
+
+    def ensure_session(self, owner_id: str, session_id: str, request_id: str, reset: bool) -> str:
+        acp_session_id = "" if reset else acp_session_id_for(owner_id, session_id)
+        mcp_servers = [acp_mcp_server(request_id)]
+        if acp_session_id:
+            try:
+                self.call(
+                    "session/resume",
+                    {
+                        "sessionId": acp_session_id,
+                        "cwd": os.environ.get("NAS_HERMES_WORKSPACE_DIR", "/workspace"),
+                        "mcpServers": mcp_servers,
+                    },
+                    timeout=ACP_REQUEST_TIMEOUT_SECONDS,
+                )
+                return acp_session_id
+            except Exception as exc:
+                log_adapter("acp_session_resume_failed", owner_id=self.owner_id, error_type=type(exc).__name__)
+        result = self.call(
+            "session/new",
+            {
+                "cwd": os.environ.get("NAS_HERMES_WORKSPACE_DIR", "/workspace"),
+                "mcpServers": mcp_servers,
+            },
+            timeout=ACP_REQUEST_TIMEOUT_SECONDS,
+        )
+        next_session_id = normalize_session_id(result.get("sessionId") or result.get("session_id"))
+        if not next_session_id:
+            raise RuntimeError("Hermes ACP did not return a session id")
+        save_acp_session_id(owner_id, session_id, next_session_id)
+        return next_session_id
+
+    def prompt(self, acp_session_id: str, prompt: str) -> str:
+        turn = AcpTurn(acp_session_id)
+        self.turns[acp_session_id] = turn
+        try:
+            self.call(
+                "session/prompt",
+                {
+                    "sessionId": acp_session_id,
+                    "prompt": [{"type": "text", "text": prompt}],
+                },
+                timeout=ACP_PROMPT_TIMEOUT_SECONDS,
+            )
+            return "".join(turn.messages).strip()
+        finally:
+            self.turns.pop(acp_session_id, None)
+
+
+def acp_process_for_owner(owner_id: str) -> AcpProcess:
+    normalized_owner = normalize_owner_id(owner_id)
+    with acp_process_lock:
+        existing = acp_owner_processes.get(normalized_owner)
+        if existing is not None and existing.is_alive():
+            existing.last_used_at = time.time()
+            return existing
+        if existing is not None:
+            existing.stop()
+        process = AcpProcess(normalized_owner, persistent_acp_home(normalized_owner))
+        acp_owner_processes[normalized_owner] = process
+        return process
+
+
+def run_hermes_acp(
+    prompt: str,
+    owner_id: str,
+    session_id: str,
+    request_id: str,
+    reset: bool,
+) -> str:
+    queued_at = time.time()
+    user_semaphore = user_run_semaphore(owner_id)
+    user_slot_acquired = False
+    global_slot_acquired = False
+    if not user_semaphore.acquire(timeout=HERMES_USER_RUN_BUSY_WAIT_SECONDS):
+        log_adapter("hermes_user_run_busy", request_id=request_id, owner_id=user_run_key(owner_id))
+        raise RuntimeBusyError("Hermes runtime is already handling a task for this user.")
+    user_slot_acquired = True
+    try:
+        if not hermes_command_semaphore.acquire(timeout=HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS):
+            log_adapter("hermes_command_queue_timeout", request_id=request_id)
+            raise RuntimeBusyError("Hermes runtime is busy; please retry after the current task finishes.")
+        global_slot_acquired = True
+        started_at = time.time()
+        acp_process = acp_process_for_owner(owner_id)
+        acp_session_id = acp_process.ensure_session(owner_id, session_id, request_id, reset)
+        answer = acp_process.prompt(acp_session_id, prompt)
+        answer_status = classify_hermes_answer(answer)
+        if answer_status == HermesAnswerStatus.UPSTREAM_BUSY:
+            raise RuntimeBusyError("Hermes runtime is waiting on busy AI capacity.")
+        imported_paths = import_local_artifacts(
+            request_id,
+            persistent_acp_home(owner_id),
+            started_at - LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS,
+            answer,
+        )
+        log_adapter(
+            "hermes_acp_completed",
+            request_id=request_id,
+            queued_seconds=round(started_at - queued_at, 3),
+            duration_seconds=round(time.time() - started_at, 3),
+        )
+        return remove_imported_local_paths(answer, imported_paths)
+    finally:
+        if global_slot_acquired:
+            hermes_command_semaphore.release()
+        if user_slot_acquired:
+            user_semaphore.release()
 
 
 def run_hermes(prompt: str, owner_id: str, session_id: str, request_id: str) -> str:
@@ -1426,7 +2001,7 @@ def run_hermes(prompt: str, owner_id: str, session_id: str, request_id: str) -> 
             raise RuntimeBusyError(
                 "Hermes runtime is waiting on busy AI capacity; please retry after the current model request finishes."
             )
-        imported_paths = import_local_artifacts(request_id, hermes_home, artifact_scan_since)
+        imported_paths = import_local_artifacts(request_id, hermes_home, artifact_scan_since, answer)
         log_adapter("hermes_command_completed", request_id=request_id, duration_seconds=duration)
         return remove_imported_local_paths(answer, imported_paths)
     finally:
@@ -1515,6 +2090,9 @@ class HermesApiHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/v1/mcp":
+            self.handle_mcp_proxy()
+            return
         if parsed.path.startswith("/v1/nas/runtime-capabilities/") and parsed.path.endswith("/invoke"):
             self.handle_runtime_capability_invoke(parsed.path)
             return
@@ -1544,7 +2122,10 @@ class HermesApiHandler(BaseHTTPRequestHandler):
                 reset_session_home(owner_id, session_id)
             effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
             prompt = render_prompt(effective_messages)
-            answer = run_hermes(prompt, owner_id, session_id, request_id)
+            if HERMES_RUNTIME_PROTOCOL == HermesRuntimeProtocol.ACP:
+                answer = run_hermes_acp(prompt, owner_id, session_id, request_id, reset)
+            else:
+                answer = run_hermes(prompt, owner_id, session_id, request_id)
             tool_results = bridge_tool_results(request_id)
             save_session_messages(owner_id, session_id, effective_messages, answer)
         except ValueError as exc:
@@ -1588,6 +2169,37 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             "hermes_owner_id": owner_id,
         }
         self.write_json(HTTPStatus.OK, response)
+
+    def handle_mcp_proxy(self) -> None:
+        request_id = normalize_session_id(self.headers.get(BRIDGE_CONTEXT_HEADER, ""))
+        if not request_id:
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32001, "message": "missing bridge request id"},
+                },
+            )
+            return
+        try:
+            payload = self.read_json_value()
+            is_notification = not json_rpc_has_id(payload)
+            result = proxy_mcp_payload(request_id, payload)
+        except Exception as exc:
+            self.write_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32000, "message": str(exc)},
+                },
+            )
+            return
+        if is_notification:
+            self.write_empty(HTTPStatus.ACCEPTED)
+            return
+        self.write_json(HTTPStatus.OK, result)
 
     def handle_runtime_job_enqueue(self) -> None:
         request_id = normalize_session_id(self.headers.get(BRIDGE_CONTEXT_HEADER, ""))
@@ -1674,13 +2286,17 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         return authorization == f"Bearer {expected_key}"
 
     def read_json_body(self) -> dict[str, Any]:
+        payload = self.read_json_value()
+        if not isinstance(payload, dict):
+            raise ValueError("request body must be a JSON object")
+        return payload
+
+    def read_json_value(self) -> Any:
         content_length = int(self.headers.get("Content-Length", "0"))
         if content_length <= 0:
             raise ValueError("request body is empty")
         raw_body = self.rfile.read(content_length)
         payload = json.loads(raw_body.decode("utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("request body must be a JSON object")
         return payload
 
     def write_json(self, status_code: HTTPStatus, payload: dict[str, Any]) -> None:
@@ -1690,6 +2306,11 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
+
+    def write_empty(self, status_code: HTTPStatus) -> None:
+        self.send_response(status_code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def log_message(self, format: str, *args: Any) -> None:
         return
