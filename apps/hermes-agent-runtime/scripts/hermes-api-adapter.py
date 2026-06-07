@@ -175,6 +175,7 @@ class ChatRunStatus:
     RUNNING = 2
     SUCCEEDED = 3
     FAILED = 4
+    CANCELLED = 5
 
 
 class ChatRunErrorKind:
@@ -182,6 +183,7 @@ class ChatRunErrorKind:
     BUSY = 1
     BAD_REQUEST = 2
     UPSTREAM = 3
+    CANCELLED = 4
 
 
 session_lock = threading.Lock()
@@ -196,6 +198,7 @@ user_run_lock = threading.Lock()
 user_run_semaphores: dict[str, threading.BoundedSemaphore] = {}
 acp_process_lock = threading.Lock()
 acp_owner_processes: dict[str, "AcpProcess"] = {}
+active_chat_run_executions: dict[str, dict[str, Any]] = {}
 
 
 def session_store_path() -> Path:
@@ -695,6 +698,21 @@ def chat_run_by_id(run_id: str) -> dict[str, Any] | None:
         return public_chat_run(run) if isinstance(run, dict) else None
 
 
+def chat_run_status(run_id: str) -> int:
+    normalized = normalize_session_id(run_id)
+    if not normalized:
+        return 0
+    with chat_run_lock:
+        run = read_chat_run_store()["runs"].get(normalized)
+        if not isinstance(run, dict):
+            return 0
+        return int(run.get("status") or 0)
+
+
+def chat_run_is_cancelled(run_id: str) -> bool:
+    return chat_run_status(run_id) == ChatRunStatus.CANCELLED
+
+
 def update_chat_run(run_id: str, fields: dict[str, Any]) -> None:
     with chat_run_lock:
         store = read_chat_run_store()
@@ -705,6 +723,37 @@ def update_chat_run(run_id: str, fields: dict[str, Any]) -> None:
         run["updatedAt"] = int(time.time())
         store["runs"][run_id] = run
         write_chat_run_store(store)
+
+
+def cancel_chat_run(run_id: str, reason: str) -> dict[str, Any] | None:
+    normalized = normalize_session_id(run_id)
+    if not normalized:
+        return None
+    execution: dict[str, Any] | None = None
+    with chat_run_lock:
+        store = read_chat_run_store()
+        run = store["runs"].get(normalized)
+        if not isinstance(run, dict):
+            return None
+        if int(run.get("status") or 0) not in {ChatRunStatus.SUCCEEDED, ChatRunStatus.FAILED, ChatRunStatus.CANCELLED}:
+            run.update({
+                "status": ChatRunStatus.CANCELLED,
+                "errorKind": ChatRunErrorKind.CANCELLED,
+                "error": reason,
+                "response": None,
+                "updatedAt": int(time.time()),
+            })
+            store["runs"][normalized] = run
+            write_chat_run_store(store)
+        execution = active_chat_run_executions.pop(normalized, None)
+        public_run = public_chat_run(run)
+
+    if isinstance(execution, dict):
+        owner_id = normalize_owner_id(execution.get("owner_id"))
+        clear_active_acp_bridge_context(owner_id, str(execution.get("request_id") or ""))
+        stop_acp_process_for_owner(owner_id)
+    log_adapter("chat_run_cancelled", run_id=normalized)
+    return public_run
 
 
 def public_runtime_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -1948,6 +1997,17 @@ class AcpProcess:
         return self.is_alive() and not self.mcp_failed
 
     def stop(self) -> None:
+        with self.lock:
+            pending = list(self.pending.values())
+            self.pending.clear()
+        for request in pending:
+            request.response = {
+                "error": {
+                    "code": -32010,
+                    "message": "Hermes ACP process was stopped",
+                },
+            }
+            request.event.set()
         if self.process.poll() is not None:
             return
         try:
@@ -2137,6 +2197,14 @@ def acp_process_for_owner(owner_id: str) -> AcpProcess:
         process = AcpProcess(normalized_owner, persistent_acp_home(normalized_owner))
         acp_owner_processes[normalized_owner] = process
         return process
+
+
+def stop_acp_process_for_owner(owner_id: str) -> None:
+    normalized_owner = normalize_owner_id(owner_id)
+    with acp_process_lock:
+        process = acp_owner_processes.pop(normalized_owner, None)
+    if process is not None:
+        process.stop()
 
 
 def run_hermes_acp(
@@ -2367,17 +2435,27 @@ def execute_hermes_runtime(execution: dict[str, Any]) -> str:
 
 
 def execute_chat_run(run_id: str, execution: dict[str, Any]) -> None:
+    if chat_run_is_cancelled(run_id):
+        return
     update_chat_run(run_id, {"status": ChatRunStatus.RUNNING})
     request_id = str(execution["request_id"])
     owner_id = str(execution["owner_id"])
     session_id = str(execution["session_id"])
+    with chat_run_lock:
+        active_chat_run_executions[normalize_session_id(run_id)] = dict(execution)
     try:
+        if chat_run_is_cancelled(run_id):
+            return
         answer = execute_hermes_runtime(execution)
+        if chat_run_is_cancelled(run_id):
+            return
         tool_results = bridge_tool_results(request_id)
         effective_messages = execution.get("effective_messages")
         if isinstance(effective_messages, list):
             save_session_messages(owner_id, session_id, effective_messages, answer)
         response = build_chat_completion_response(answer, tool_results, owner_id, session_id)
+        if chat_run_is_cancelled(run_id):
+            return
         update_chat_run(run_id, {
             "status": ChatRunStatus.SUCCEEDED,
             "response": response,
@@ -2386,6 +2464,8 @@ def execute_chat_run(run_id: str, execution: dict[str, Any]) -> None:
         })
         log_adapter("chat_run_succeeded", run_id=run_id, request_id=request_id)
     except RuntimeBusyError as exc:
+        if chat_run_is_cancelled(run_id):
+            return
         update_chat_run(run_id, {
             "status": ChatRunStatus.FAILED,
             "errorKind": ChatRunErrorKind.BUSY,
@@ -2393,12 +2473,17 @@ def execute_chat_run(run_id: str, execution: dict[str, Any]) -> None:
         })
         log_adapter("chat_run_busy", run_id=run_id, request_id=request_id)
     except Exception as exc:
+        if chat_run_is_cancelled(run_id):
+            return
         update_chat_run(run_id, {
             "status": ChatRunStatus.FAILED,
             "errorKind": ChatRunErrorKind.UPSTREAM,
             "error": str(exc),
         })
         log_adapter("chat_run_failed", run_id=run_id, request_id=request_id, error_type=type(exc).__name__)
+    finally:
+        with chat_run_lock:
+            active_chat_run_executions.pop(normalize_session_id(run_id), None)
 
 
 class HermesApiHandler(BaseHTTPRequestHandler):
@@ -2492,6 +2577,9 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/v1/mcp":
             self.handle_mcp_proxy()
+            return
+        if parsed.path.startswith("/v1/chat/runs/") and parsed.path.endswith("/cancel"):
+            self.handle_chat_run_cancel(parsed.path)
             return
         if parsed.path.startswith("/v1/nas/runtime-capabilities/") and parsed.path.endswith("/invoke"):
             self.handle_runtime_capability_invoke(parsed.path)
@@ -2609,6 +2697,28 @@ class HermesApiHandler(BaseHTTPRequestHandler):
                 "pollUrl": f"/v1/chat/runs/{run_id}",
             },
         )
+
+    def handle_chat_run_cancel(self, path: str) -> None:
+        if not self.is_authorized():
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                response_payload(AdapterStatus.UNAUTHORIZED, "unauthorized"),
+            )
+            return
+        run_id = normalize_session_id(path.removesuffix("/cancel").rsplit("/", 1)[-1])
+        try:
+            payload = self.read_json_body()
+        except Exception:
+            payload = {}
+        reason = str(payload.get("reason") or "cancelled")
+        run = cancel_chat_run(run_id, reason)
+        if run is None:
+            self.write_json(
+                HTTPStatus.NOT_FOUND,
+                response_payload(AdapterStatus.NOT_FOUND, "chat run not found"),
+            )
+            return
+        self.write_json(HTTPStatus.OK, run)
 
     def handle_mcp_proxy(self) -> None:
         request_id = resolve_mcp_bridge_request_id(self.headers)
