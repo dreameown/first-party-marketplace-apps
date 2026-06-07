@@ -29,10 +29,12 @@ HERMES_PROMPT_MAX_CHARS = 36_000
 HERMES_PROMPT_MESSAGE_MAX_CHARS = 6_000
 HERMES_SESSION_MESSAGE_MAX_CHARS = 6_000
 HERMES_COMMAND_TIMEOUT_SECONDS = 600
-HERMES_COMMAND_MAX_CONCURRENCY = 2
+HERMES_COMMAND_MAX_CONCURRENCY = 1
 HERMES_COMMAND_QUEUE_TIMEOUT_SECONDS = 20
 HERMES_USER_RUN_MAX_CONCURRENCY = 1
 HERMES_USER_RUN_BUSY_WAIT_SECONDS = 0
+HERMES_CANCEL_OWNER_DRAIN_SECONDS = 8
+HERMES_CANCEL_GLOBAL_DRAIN_SECONDS = 2
 ACP_REQUEST_TIMEOUT_SECONDS = 60
 ACP_PROMPT_TIMEOUT_SECONDS = HERMES_COMMAND_TIMEOUT_SECONDS
 ACP_PROCESS_START_TIMEOUT_SECONDS = 60
@@ -144,6 +146,12 @@ class RuntimeBusyError(RuntimeError):
     pass
 
 
+class RuntimeDrainScope:
+    NONE = 0
+    OWNER = 1
+    GLOBAL = 2
+
+
 class HermesAnswerStatus:
     OK = 0
     UPSTREAM_BUSY = 1
@@ -203,6 +211,9 @@ user_run_semaphores: dict[str, threading.BoundedSemaphore] = {}
 acp_process_lock = threading.Lock()
 acp_owner_processes: dict[str, "AcpProcess"] = {}
 active_chat_run_executions: dict[str, dict[str, Any]] = {}
+cancel_drain_lock = threading.Lock()
+owner_cancel_drain_until: dict[str, float] = {}
+global_cancel_drain_until = 0.0
 
 
 def session_store_path() -> Path:
@@ -255,6 +266,57 @@ def user_run_semaphore(owner_id: str) -> threading.BoundedSemaphore:
             semaphore = threading.BoundedSemaphore(HERMES_USER_RUN_MAX_CONCURRENCY)
             user_run_semaphores[key] = semaphore
         return semaphore
+
+
+def mark_cancel_drain(owner_id: str) -> None:
+    global global_cancel_drain_until
+    now = time.time()
+    owner_key = user_run_key(owner_id)
+    with cancel_drain_lock:
+        owner_cancel_drain_until[owner_key] = max(
+            owner_cancel_drain_until.get(owner_key, 0.0),
+            now + HERMES_CANCEL_OWNER_DRAIN_SECONDS,
+        )
+        global_cancel_drain_until = max(
+            global_cancel_drain_until,
+            now + HERMES_CANCEL_GLOBAL_DRAIN_SECONDS,
+        )
+
+
+def cancel_drain_remaining(owner_id: str) -> tuple[int, float]:
+    global global_cancel_drain_until
+    now = time.time()
+    owner_key = user_run_key(owner_id)
+    with cancel_drain_lock:
+        expired_owner_keys = [
+            key for key, until in owner_cancel_drain_until.items()
+            if until <= now
+        ]
+        for key in expired_owner_keys:
+            owner_cancel_drain_until.pop(key, None)
+        if global_cancel_drain_until <= now:
+            global_cancel_drain_until = 0.0
+        owner_remaining = max(owner_cancel_drain_until.get(owner_key, 0.0) - now, 0.0)
+        global_remaining = max(global_cancel_drain_until - now, 0.0)
+    if owner_remaining > 0:
+        return RuntimeDrainScope.OWNER, owner_remaining
+    if global_remaining > 0:
+        return RuntimeDrainScope.GLOBAL, global_remaining
+    return RuntimeDrainScope.NONE, 0.0
+
+
+def assert_cancel_drain_allows_run(owner_id: str, request_id: str) -> None:
+    scope, remaining = cancel_drain_remaining(owner_id)
+    if scope == RuntimeDrainScope.NONE:
+        return
+    log_adapter(
+        "hermes_cancel_drain_active",
+        request_id=request_id,
+        owner_id=user_run_key(owner_id),
+        scope=scope,
+        remaining_seconds=round(remaining, 3),
+    )
+    raise RuntimeBusyError("Hermes runtime is finishing cleanup from an interrupted task. Please retry shortly.")
 
 
 def session_store_key(owner_id: str, session_id: str) -> str:
@@ -754,6 +816,7 @@ def cancel_chat_run(run_id: str, reason: str) -> dict[str, Any] | None:
 
     if isinstance(execution, dict):
         owner_id = normalize_owner_id(execution.get("owner_id"))
+        mark_cancel_drain(owner_id)
         clear_active_acp_bridge_context(owner_id, str(execution.get("request_id") or ""))
         stop_acp_process_for_owner(owner_id)
     log_adapter("chat_run_cancelled", run_id=normalized)
@@ -2237,6 +2300,7 @@ def run_hermes_acp(
     reset: bool,
 ) -> str:
     queued_at = time.time()
+    assert_cancel_drain_allows_run(owner_id, request_id)
     user_semaphore = user_run_semaphore(owner_id)
     user_slot_acquired = False
     global_slot_acquired = False
@@ -2280,6 +2344,7 @@ def run_hermes_acp(
 
 def run_hermes(prompt: str, owner_id: str, session_id: str, request_id: str) -> str:
     queued_at = time.time()
+    assert_cancel_drain_allows_run(owner_id, request_id)
     user_semaphore = user_run_semaphore(owner_id)
     user_slot_acquired = False
     global_slot_acquired = False

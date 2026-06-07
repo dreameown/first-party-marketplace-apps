@@ -34,6 +34,14 @@ evaluates the logged-in user and the app's `runtimeToolAccess` policy before any
 provider runs. Tool results are captured back into the adapter response so
 generated files and images can render as NexusGen draft artifacts.
 
+Hermes ACP turns are treated as heavyweight LLM work. The adapter admits one
+global Hermes turn at a time on the default runtime, while keeping per-user
+session and memory isolation. When a browser stop request interrupts a turn, the
+adapter cancels the local ACP process and enters a short drain window before it
+accepts another run. This protects small local LLM services where killing the
+client process does not guarantee that the upstream model request has already
+released its own execution slot.
+
 Hermes does not install NexusGen-specific local tool plugins. NexusGen
 capabilities are exposed to Hermes only through the per-turn MCP server, keeping
 tool discovery, authorization, audit, and execution in one NexusGen capability
