@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260607.10"
+HERMES_PACKAGE_VERSION="20260607.11"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"

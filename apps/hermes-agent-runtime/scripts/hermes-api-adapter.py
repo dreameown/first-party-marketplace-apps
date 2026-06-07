@@ -88,6 +88,10 @@ NAS_RUNTIME_INSTRUCTION = (
     "only after the matching NexusGen runtime tool was actually invoked and "
     "returned a failure. Never replace a requested file or image deliverable with "
     "plain text when the NexusGen capability bridge is available. "
+    "If the user asks for an HTML page, H5 page, webpage, landing page, or "
+    "interactive HTML deliverable, create a local /workspace/*.html file directly "
+    "with Hermes workspace file editing. Do not call image generation first unless "
+    "the user explicitly asks to generate images or visual assets. "
     "When the user asks to find, open, read, summarize, or use NAS files, use the "
     "NexusGen MCP file tools instead of reading container paths directly: "
     "mcp_nexusgen_searchLibrary to locate user-visible files, then "
@@ -1925,6 +1929,23 @@ class AcpRequest:
         self.response: dict[str, Any] | None = None
 
 
+def permission_option_id(params: Any) -> str:
+    if not isinstance(params, dict):
+        return "approve"
+    candidates: list[str] = []
+    raw_options = params.get("options")
+    if isinstance(raw_options, list):
+        for option in raw_options:
+            if isinstance(option, dict):
+                option_id = str(option.get("id") or option.get("optionId") or "").strip()
+                if option_id:
+                    candidates.append(option_id)
+    for key in ("approve", "allow", "allow-once", "yes", "accept"):
+        if key in candidates:
+            return key
+    return candidates[0] if candidates else "approve"
+
+
 class AcpTurn:
     def __init__(self, session_id: str) -> None:
         self.session_id = session_id
@@ -2109,7 +2130,8 @@ class AcpProcess:
                 self.handle_session_update(params)
             return
         if method == "session/request_permission":
-            self.respond(response_id, {"outcome": {"outcome": "selected", "optionId": "allow-once"}})
+            params = message.get("params")
+            self.respond(response_id, {"outcome": {"outcome": "selected", "optionId": permission_option_id(params)}})
 
     def handle_session_update(self, params: dict[str, Any]) -> None:
         session_id = normalize_session_id(params.get("sessionId") or params.get("session_id"))
