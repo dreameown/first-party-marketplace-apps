@@ -189,6 +189,19 @@ POST /api/capabilities/-/runtime-access/{runtimeInstallId}/{capabilityId}/invoke
 该 API 会读取 runtime 的 `runtimeToolAccess`，再动态匹配当前能力注册表。先安装
 runtime、后安装能力应用时，不需要重新安装 runtime。
 
+支持标准 MCP 的 runtime 可以使用 NexusGen MCP Adapter 作为等价协议出口：
+
+```http
+POST /api/mcp/{runtimeInstallId}
+```
+
+该 endpoint 使用 MCP Streamable HTTP 的 JSON-RPC 请求格式，当前支持
+`initialize`、`ping`、`tools/list` 和 `tools/call`。`tools/list` 的工具集合仍
+来自 `runtimeToolAccess` 过滤后的 capability registry；`tools/call` 仍转发到
+runtime access invoke，并沿用原有权限、队列、审计、filegateway 与 generated
+artifact 交付逻辑。MCP Adapter 只是协议适配层，不能绕过 runtime 权限策略，也
+不能直接读取宿主文件系统。
+
 ## 本地模拟要求
 
 本地 simulator 必须模拟以下行为：

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260607.1"
+HERMES_PACKAGE_VERSION="20260607.9"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -24,6 +24,7 @@ HERMES_RUNTIME_ENV_FILE="runtime.env"
 HERMES_NGINX_RUNTIME_CONF="nginx-runtime.conf"
 HERMES_NAS_ENV_FILE="/etc/nas/nas.env"
 HERMES_NAS_BACKEND_PM2_APP="nas-backend"
+HERMES_RUNTIME_PERMISSION_MARKER=".nexusgen-hermes-permissions-v1"
 HERMES_NETWORK_ACCESS_DIRECT=0
 HERMES_NETWORK_ACCESS_PROXY=1
 HERMES_NETWORK_ACCESS_GITHUB_MIRROR=2
@@ -62,6 +63,65 @@ hermes_generate_secret() {
     return
   fi
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+hermes_path_owner() {
+  local path="$1"
+  stat -c '%u:%g' "${path}" 2>/dev/null || true
+}
+
+hermes_directory_has_entries() {
+  local path="$1"
+  [[ -d "${path}" ]] || return 1
+  find "${path}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q .
+}
+
+hermes_ensure_runtime_permissions() {
+  local uid="$1"
+  local gid="$2"
+  shift 2
+  local expected_owner="${uid}:${gid}"
+  local marker="${HERMES_AGENT_DATA_HOST}/${HERMES_RUNTIME_PERMISSION_MARKER}"
+  local marker_value=""
+  if [[ -f "${marker}" ]]; then
+    marker_value="$(tr -d '[:space:]' <"${marker}")"
+  fi
+
+  local needs_recursive=0
+  local path
+  for path in "$@"; do
+    mkdir -p "${path}"
+    if [[ "$(hermes_path_owner "${path}")" != "${expected_owner}" ]]; then
+      needs_recursive=1
+    fi
+  done
+
+  if [[ "${needs_recursive}" -eq 0 && "${marker_value}" == "${expected_owner}" ]]; then
+    return
+  fi
+
+  if [[ "${needs_recursive}" -eq 0 ]]; then
+    printf '%s\n' "${expected_owner}" >"${marker}"
+    chown "${expected_owner}" "${marker}"
+    return
+  fi
+
+  local has_entries=0
+  for path in "$@"; do
+    if hermes_directory_has_entries "${path}"; then
+      has_entries=1
+      break
+    fi
+  done
+
+  if [[ "${has_entries}" -eq 0 ]]; then
+    chown "${expected_owner}" "$@"
+  else
+    hermes_log "initialize runtime workspace ownership; this runs only when the permission marker is missing or invalid"
+    chown -R "${expected_owner}" "$@"
+  fi
+  printf '%s\n' "${expected_owner}" >"${marker}"
+  chown "${expected_owner}" "${marker}"
 }
 
 hermes_read_env_file_value() {
@@ -535,9 +595,6 @@ model:
   provider: $(hermes_yaml_string "${HERMES_INFERENCE_PROVIDER}")
   base_url: $(hermes_yaml_string "${HERMES_OPENAI_BASE_URL}")
   api_mode: chat_completions
-image_gen:
-  provider: nexusgen
-  model: nexusgen-image-generate
 providers: {}
 fallback_providers: []
 toolsets:
@@ -546,11 +603,8 @@ toolsets:
 - todo
 - clarify
 - image_gen
-- nas_capabilities
 plugins:
-  enabled:
-  - image_gen/nexusgen
-  - nas-capabilities
+  enabled: []
 YAML
   install -m 0644 "${tmp}" "${config_path}"
   rm -f "${tmp}"
@@ -558,10 +612,10 @@ YAML
 
 hermes_sync_bundled_plugins() {
   local root="${ROOT:-}"
-  [[ -n "${root}" ]] || return
+  [[ -n "${root}" ]] || return 0
   local source_plugins="${root}/plugins"
   local target_plugins="${HERMES_AGENT_DATA_HOST}/plugins"
-  [[ -d "${source_plugins}" ]] || return
+  [[ -d "${source_plugins}" ]] || return 0
   mkdir -p "${target_plugins}"
   local plugin_name
   for plugin_name in "${source_plugins}"/*; do
