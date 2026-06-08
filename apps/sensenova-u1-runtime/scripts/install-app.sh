@@ -116,6 +116,7 @@ resolve_model_request_path() {
     printf '%s/state/model-download-request.json\n' "${SENSENOVA_U1_WORKSPACE_HOST}"
   )
 }
+
 trap 'rm -f "${tmp_state}"' EXIT
 
 write_state 1 0 1 5 0
@@ -150,7 +151,6 @@ set +e
 SENSENOVA_U1_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh"
 rv=$?
 set -e
-
 if [[ "${rv}" -eq 20 ]]; then
   model_request_path="$(resolve_model_request_path 2>/dev/null || true)"
   write_state 3 20 6 70 20 "${model_request_path}"
@@ -164,9 +164,5 @@ if [[ "${rv}" -ne 0 ]]; then
 fi
 
 try_activate_skill
-if [[ -x "${INSTALL_ROOT}/scripts/stop-runtime.sh" ]]; then
-  "${INSTALL_ROOT}/scripts/stop-runtime.sh" || true
-fi
-systemctl stop nas-sensenova-u1-runtime.service 2>/dev/null || true
-write_state 2 0 8 100 0
-echo "[sensenova-u1-app] installed and staged; runtime will start on demand"
+write_state 5 0 8 100 0
+echo "[sensenova-u1-app] installed and running"
