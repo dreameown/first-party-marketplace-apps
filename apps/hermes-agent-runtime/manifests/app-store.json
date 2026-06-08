@@ -123,25 +123,21 @@
     "defaultMode": 1,
     "fileGatewayAccess": 2,
     "artifactSaveMode": 2,
-    "allowedToolNames": [
-      "searchLibrary",
-      "readLocalFile",
-      "readLocalFileChunk",
-      "summarizeLocalFileChunk",
-      "reduceLocalFileSummaries",
-      "readLocalImage",
-      "generateImage",
-      "generateWord",
-      "generatePdf",
-      "generatePpt",
-      "generateExcel",
-      "generateHtml"
-    ],
     "allowedIntents": [
       "image.generate",
-      "image.edit"
+      "image.edit",
+      "document.generate",
+      "document.convert",
+      "library.search",
+      "file.read"
     ],
-    "allowedDomains": [],
+    "allowedDomains": [
+      "library",
+      "file",
+      "media",
+      "document",
+      "generation"
+    ],
     "deniedToolNames": [
       "writeLocalFile",
       "executeShellCommand"

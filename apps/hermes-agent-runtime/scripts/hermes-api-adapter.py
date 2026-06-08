@@ -84,26 +84,23 @@ LOCAL_ARTIFACT_EXTENSIONS = {
 }
 SYSTEM_API_BASE_URL = os.environ.get("NAS_SYSTEM_API_BASE_URL", "http://nas-host-gateway:3000").rstrip("/")
 APP_MANIFEST_PATH = Path(os.environ.get("NAS_HERMES_APP_MANIFEST_PATH", "/opt/nas/hermes-app-manifest.json"))
+NEXUSGEN_TOOL_RESULT_ITEM_LIMIT = 20
 NAS_RUNTIME_INSTRUCTION = (
-    "system: NexusGen runtime instruction: generated deliverables must be created "
-    "through the NexusGen MCP tools. Use mcp_nexusgen_generateImage for images, "
-    "mcp_nexusgen_generateWord for Word documents, mcp_nexusgen_generatePdf for PDFs, "
-    "mcp_nexusgen_generatePpt for PowerPoint files, mcp_nexusgen_generateExcel for spreadsheets, "
-    "and mcp_nexusgen_generateHtml for HTML, H5, webpage, landing page, or infographic pages. "
-    "When calling mcp_nexusgen_generateWord or mcp_nexusgen_generatePdf, provide complete document body data: "
-    "Word must include meaningful content or sections, and PDF must include sections with non-empty content. "
-    "Never call Word or PDF generation with only title, subtitle, theme, outline, or placeholder text. "
-    "If the user requests a PPT, PowerPoint, slide deck, Word, DOCX, PDF, Excel, "
-    "spreadsheet, XLSX, HTML, H5, webpage, landing page, infographic page, or generated image deliverable, you must call the matching "
-    "NexusGen runtime tool before answering. You may say a tool is unavailable "
-    "only after the matching NexusGen runtime tool was actually invoked and "
-    "returned a failure. Never replace a requested file or image deliverable with "
-    "plain text when the NexusGen capability bridge is available. "
-    "For HTML/H5/webpage deliverables, call mcp_nexusgen_generateHtml with lightweight page data such as "
-    "title, brief, sections, highlights, interactions, and style. Do not pass a complete large HTML document "
-    "as the html argument. Small existing HTML snippets are allowed, but generated pages should use structured "
-    "arguments so NexusGen can create the previewable artifact. For code archives or plugin-produced deliverables, "
-    "create files inside the bounded Hermes workspace and let NexusGen import the finished runtime artifact. "
+    "system: NexusGen runtime instruction: Hermes is the primary autonomous "
+    "agent engine for this turn. Use Hermes skills, plugins, code execution, "
+    "and bounded workspace files when that is the best way to complete the "
+    "task. NexusGen MCP tools are platform extensions for audited NAS file "
+    "access, local AI capabilities, and draft artifact import; they are not a "
+    "replacement for Hermes skills. "
+    "When a NexusGen MCP document or image tool is a better fit, call it with "
+    "complete structured data. Word and PDF requests must include meaningful "
+    "content or sections, never only title, subtitle, theme, outline, or "
+    "placeholder text. "
+    "HTML/H5/webpage deliverables may be produced by Hermes plugins, code, or "
+    "NexusGen MCP tools. Do not place a large generated HTML document inside a "
+    "single tool-call argument; write it inside the bounded Hermes workspace "
+    "or use a structured page-generation tool. Finished workspace artifacts "
+    "will be imported by NexusGen for preview, download, and manual save. "
     "Do not call image generation first unless the user explicitly asks to generate images or visual assets. "
     "When the user asks to find, open, read, summarize, or use NAS files, use the "
     "NexusGen MCP file tools instead of reading container paths directly: "
@@ -133,6 +130,60 @@ NAS_RUNTIME_INSTRUCTION = (
     "capability issue directly and do not recommend FAL, Nous Portal, external "
     "providers, or provider API keys."
 )
+
+
+def compact_nexusgen_result_item(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        return {"value": str(item)[:200]}
+    keys = [
+        "id", "name", "filename", "originalName", "path", "size", "mimeType",
+        "extension", "updatedAt", "isDirectory", "thumbnailPath", "previewPath",
+        "downloadPath", "resourceType", "mediaType", "similarity", "artifactId",
+        "label", "kind", "previewUrl", "pdfPreviewUrl", "downloadUrl", "saveUrl",
+    ]
+    return {key: item.get(key) for key in keys if item.get(key) is not None}
+
+
+def compact_nexusgen_tool_result(result: Any) -> Any:
+    if not isinstance(result, dict):
+        return result
+    compacted = dict(result)
+    for key in ["aiSummary", "extractedText", "content", "imageBase64"]:
+        compacted.pop(key, None)
+    has_structured_ui = isinstance(compacted.get("uiPayload"), dict) or isinstance(compacted.get("generatedArtifacts"), dict)
+    if isinstance(compacted.get("files"), list):
+        if has_structured_ui:
+            compacted.pop("files", None)
+        else:
+            compacted["files"] = [
+                compact_nexusgen_result_item(item)
+                for item in compacted["files"][:NEXUSGEN_TOOL_RESULT_ITEM_LIMIT]
+            ]
+    if isinstance(compacted.get("items"), list):
+        if has_structured_ui or isinstance(compacted.get("files"), list):
+            compacted.pop("items", None)
+        else:
+            compacted["items"] = [
+                compact_nexusgen_result_item(item)
+                for item in compacted["items"][:NEXUSGEN_TOOL_RESULT_ITEM_LIMIT]
+            ]
+    generated = compacted.get("generatedArtifacts")
+    if isinstance(generated, dict) and isinstance(generated.get("items"), list):
+        next_generated = dict(generated)
+        next_generated["items"] = [
+            compact_nexusgen_result_item(item)
+            for item in generated["items"][:NEXUSGEN_TOOL_RESULT_ITEM_LIMIT]
+        ]
+        compacted["generatedArtifacts"] = next_generated
+    ui_payload = compacted.get("uiPayload")
+    if isinstance(ui_payload, dict) and isinstance(ui_payload.get("items"), list):
+        next_ui = dict(ui_payload)
+        next_ui["items"] = [
+            compact_nexusgen_result_item(item)
+            for item in ui_payload["items"][:NEXUSGEN_TOOL_RESULT_ITEM_LIMIT]
+        ]
+        compacted["uiPayload"] = next_ui
+    return compacted
 
 
 def log_adapter(event: str, **fields: Any) -> None:
@@ -1411,6 +1462,9 @@ def file_result_items(result: dict[str, Any]) -> list[dict[str, Any]]:
 def is_client_visible_tool_result(result: dict[str, Any]) -> bool:
     if result.get("success") is False:
         return True
+    ui_payload = result.get("uiPayload")
+    if isinstance(ui_payload, dict) and isinstance(ui_payload.get("items"), list) and ui_payload["items"]:
+        return True
     if generated_artifact_items(result):
         return True
     if file_result_items(result):
@@ -1791,7 +1845,7 @@ def compact_html_retry_prompt(original_prompt: str) -> str:
 
 
 def remember_tool_result(request_id: str, capability_id: str, data: dict[str, Any]) -> None:
-    result = capability_result_payload(data)
+    result = compact_nexusgen_tool_result(capability_result_payload(data))
     if not isinstance(result, dict):
         return
     if not is_client_visible_tool_result(result):
@@ -1838,7 +1892,14 @@ def bridge_tool_results(request_id: str) -> list[dict[str, Any]]:
     results = context.get("tool_results")
     if not isinstance(results, list):
         return []
-    return [item for item in results if isinstance(item, dict)]
+    compacted: list[dict[str, Any]] = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        next_item = dict(item)
+        next_item["result"] = compact_nexusgen_tool_result(next_item.get("result"))
+        compacted.append(next_item)
+    return compacted
 
 
 def read_app_manifest() -> dict[str, Any]:
@@ -2045,7 +2106,12 @@ def collect_mcp_tool_results(request_id: str, payload: Any, data: Any) -> None:
         result = response_item.get("result")
         if not isinstance(result, dict):
             continue
-        structured = result.get("structuredContent")
+        meta = result.get("_meta")
+        structured = None
+        if isinstance(meta, dict) and isinstance(meta.get("nexusgenClientResult"), dict):
+            structured = meta.get("nexusgenClientResult")
+        if not isinstance(structured, dict):
+            structured = result.get("structuredContent")
         if not isinstance(structured, dict):
             continue
         params = payload_item.get("params")
