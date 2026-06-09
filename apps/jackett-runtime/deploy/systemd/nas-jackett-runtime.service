@@ -1,0 +1,17 @@
+[Unit]
+Description=NAS Jackett BT search runtime
+After=network-online.target docker.service docker.socket
+Wants=network-online.target docker.service docker.socket
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/nas-stack/apps/jackett-runtime
+ExecStart=/opt/nas-stack/apps/jackett-runtime/scripts/start-runtime.sh
+ExecStop=/opt/nas-stack/apps/jackett-runtime/scripts/stop-runtime.sh
+TimeoutStartSec=0
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

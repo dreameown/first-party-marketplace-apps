@@ -1,0 +1,39 @@
+{
+  "id": "bt-search.results.v1",
+  "version": 1,
+  "layout": "list",
+  "sections": [
+    {
+      "type": "header",
+      "title": "BT 搜索结果",
+      "subtitle": "{{query}}"
+    },
+    {
+      "type": "list",
+      "source": "items",
+      "item": {
+        "type": "row",
+        "primary": "{{title}}",
+        "secondary": "{{sizeLabel}} · {{seeders}} 做种 · {{indexer}}",
+        "badge": "{{category}}",
+        "actions": [
+          {
+            "id": "copy_magnet",
+            "label": "复制磁力",
+            "type": "copy",
+            "value": "{{magnet}}"
+          },
+          {
+            "id": "add_download",
+            "label": "添加下载",
+            "type": "capability.invoke",
+            "capabilityIntent": "download.magnet.add",
+            "args": {
+              "sourceUri": "{{sourceUri}}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

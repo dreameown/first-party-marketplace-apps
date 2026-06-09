@@ -1,0 +1,12 @@
+{
+  "install_root": "/opt/nas-stack/apps/jackett-runtime",
+  "state_root": "/var/lib/nas/apps/jackett-runtime",
+  "installer_state_dir": "/var/lib/nas/app-installers/jackett-runtime",
+  "compose_project_name": "nas-jackett",
+  "adapter_image": "nas-jackett-adapter:202606.1",
+  "jackett_image": "lscr.io/linuxserver/jackett:0.22.1174",
+  "systemd_unit_name": "nas-jackett-runtime.service",
+  "edge_proxy_fragment_path": "/var/lib/nas/edge-proxy.d/net.jackett.json",
+  "jackett_admin_port": 9117,
+  "edge_proxy_service_key": "net.jackett"
+}

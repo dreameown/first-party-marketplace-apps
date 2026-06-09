@@ -10,6 +10,7 @@ skill injection or broad host mounts.
 
 - `apps/hermes-agent-runtime`: Hermes agent runtime engine package.
 - `apps/sensenova-u1-runtime`: SenseNova-U1 local image generation runtime package.
+- `apps/jackett-runtime`: Jackett BT search capability package.
 - `docs/CAPABILITY_APP_DEVELOPMENT.md`: capability manifest, endpoint, API, queue, and exposure protocol for app developers.
 - `docs/CAPABILITY_SYSTEM_ARCHITECTURE.md`: capability core, tool provider, agent catalog, runtime access, and marketplace boundaries.
 - `docs/APP_ENVIRONMENT_CONTRACT.md`: local simulator, device staging, and release production environment contract.
@@ -45,6 +46,13 @@ Hermes-specific rules:
 - Hermes artifacts are staged in its workspace and should become user files only
   after an explicit save/export action.
 
+Jackett-specific rules:
+
+- Jackett is a standalone download search capability package (`net.jackett`).
+- BT search is exposed only through `jackett-search` / `torrent.search`; NexusGen download gateway delegates search to Capability Core.
+- qBittorrent and aria2 remain in `download-gateway`; Jackett is not bundled there.
+- Runtime config, compose layout, and adapter settings are JSON files only.
+
 SenseNova-specific rules:
 
 - SenseNova-U1 is a local image generation capability package, not a core data
@@ -59,6 +67,7 @@ SenseNova-specific rules:
 ```bash
 ./scripts/build-app.sh hermes-agent-runtime
 ./scripts/build-app.sh sensenova-u1-runtime
+./scripts/build-app.sh jackett-runtime
 ```
 
 Artifacts are written under each app's `dist/` directory.

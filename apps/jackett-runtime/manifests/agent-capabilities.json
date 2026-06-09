@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "app_id": "net.jackett",
+  "capabilities": [
+    {
+      "id": "jackett-search",
+      "tool_name": "jackettSearch",
+      "domain": "download",
+      "capability_intent": "torrent.search"
+    },
+    {
+      "id": "jackett-status",
+      "tool_name": "jackettStatus",
+      "domain": "download",
+      "capability_intent": "torrent.runtime.status"
+    }
+  ]
+}
