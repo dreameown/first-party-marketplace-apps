@@ -1,145 +1,880 @@
-# Marketplace App Capability Development Protocol
+# NexusGen 能力暴露文档
 
-本文档面向 Marketplace 应用开发者，说明应用如何声明、实现、暴露和测试 NexusGen 能力接口。这里的能力是安装应用后进入系统能力注册表的可调用功能，例如生图、转码、OCR、下载引擎、外部 MCP 代理或受控 Agent 运行时。
+> 应用开发部门能力接入协议。同步自 `nexusgen1-rescue-clean` 最新代码（2026-06-10）。
+>
+> 旧文档已标记为过时，差异见本文档末尾附录。
 
-本地开发、设备联调和发布环境的差异见
-[`APP_ENVIRONMENT_CONTRACT.md`](APP_ENVIRONMENT_CONTRACT.md)。涉及文件读取、artifact 保存、能力调用模拟和队列行为时，应用必须使用该环境契约，不得直接依赖开发机路径或宿主 NAS socket。
+---
 
-## 设计目标
+## 目录
 
-Marketplace 应用必须通过显式 manifest 声明能力。系统只根据声明、安装状态、用户权限和暴露策略注册能力，不允许通过隐藏脚本、隐式技能注入、宿主目录扫描或临时环境变量把功能塞进 Agent。
+- [一、整体架构](#一整体架构)
+- [二、能力分层体系](#二能力分层体系)
+- [三、工具注册与清单](#三工具注册与清单)
+- [四、Tool Manifest 协议](#四tool-manifest-协议)
+- [五、Capability Core API](#五capability-core-api)
+- [六、MCP 适配协议](#六mcp-适配协议)
+- [七、Agent Skill 系统](#七agent-skill-系统)
+- [八、Agent Workflow 系统](#八agent-workflow-系统)
+- [九、Prompt Task Frame 语义层](#九prompt-task-frame-语义层)
+- [十、Tool Result 与 Artifact 交付](#十tool-result-与-artifact-交付)
+- [十一、环境契约](#十一环境契约)
+- [十二、开发检查清单](#十二开发检查清单)
+- [附录：旧文档差异对照](#附录旧文档差异对照)
 
-能力接入分为三层：
+---
 
-- 应用声明：`manifests/app-store.json` 中的 `agentCapabilities`。
-- 应用实现：应用容器或 Unix socket 提供受控 HTTP endpoint。
-- 系统暴露：NexusGen 将能力注册为 AI tools 和 `/api/capabilities` API。
+## 一、整体架构
 
-生产者应用不得把能力硬绑定到某个具体 Agent runtime。应用只声明自己提供的
-`domain`、`catalog`、权限和 endpoint；Hermes 这类消费者 runtime 通过
-`runtimeToolAccess` 声明自己允许的 capability intent、domain、tool、权限和风险等级。NexusGen 在
-运行时动态匹配，因此先安装 runtime、后安装能力应用也能获得新能力。
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                     App Marketplace                          │
+│         安装、发布、包校验、manifest 收敛                     │
+└──────────────────────┬──────────────────────────────────────┘
+                       │ agentCapabilities in app-store.json
+┌──────────────────────▼──────────────────────────────────────┐
+│                   Capability Core                            │
+│   能力注册 · 暴露策略 · 权限 · 队列 · 审计 · 统一调用入口  │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────────┐
+│              Tool Provider Layer                           │
+│   Builtin · Docker App · External MCP · Internal MCP       │
+│              (底层执行适配)                                 │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────────┐
+│                 Agent Tool Catalog                        │
+│   面向 LLM 的 tool schema · 描述压缩 · catalog 检索 · 意图规划│
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────────┐
+│              Runtime Access Layer                         │
+│        Local Agent · Hermes · 其他 runtime                │
+│           (按策略动态发现和调用能力)                          │
+└─────────────────────────────────────────────────────────┘
+```
 
-## Manifest 字段
+---
 
-应用需要在 `app-store.json` 顶层声明 `agentCapabilities`。每个能力对应一个可调用工具。
+## 二、能力分层体系
+
+### 2.1 分层边界
+
+| 层级 | 职责 | 边界规则 |
+|------|------|----------|
+| **Capability Core** | 能力注册、发现、调用、队列、审计 | 所有用户态 Agent/runtime/应用间调用必须经过此层 |
+| **Tool Provider Layer** | 描述能力来自哪里、如何执行 | 不能成为用户 API 或 runtime 的直接入口 |
+| **Agent Tool Catalog** | 面向 LLM 暴露"当前可以调用什么" | LLM 看到的是 tools，系统治理的是 capabilities |
+| **Runtime Access Layer** | Hermes 等 runtime 的访问策略声明 | 只声明 allowed domains/denied permissions/max risk，不直接访问其他应用 socket |
+
+### 2.2 Provider 类型
+
+```typescript
+enum ToolProviderKind {
+  Builtin       = 1,  // 内置工具（NexusGen 原生）
+  InternalMcp   = 2,  // 内部 MCP server（受限访问）
+  ExternalMcp   = 3,  // 外部 MCP server（需权限校验）
+  DockerApp     = 4,  // Docker 应用（通过能力 API 调用）
+}
+```
+
+### 2.3 执行模式
+
+```typescript
+enum CapabilityExecutionMode {
+  Sync     = 1,  // 同步执行，直接返回结果
+  Async    = 2,  // 异步入队，返回 job
+  SyncWait = 3,  // 同步等待模式，入队后轮询直到完成
+}
+```
+
+### 2.4 Job 状态
+
+```typescript
+enum CapabilityJobStatus {
+  Queued    = 1,  // 排队中
+  Running   = 2,  // 执行中
+  Succeeded = 3,  // 成功
+  Failed    = 4,  // 失败
+  Cancelled = 5,  // 取消
+}
+```
+
+### 2.5 队列策略（所有能力共用）
+
+```typescript
+const CAPABILITY_QUEUE_POLICY = {
+  globalMaxQueued:             500,   // 全局最大排队数
+  globalMaxRunning:              4,   // 全局最大并发执行数
+  userMaxQueued:               50,   // 单用户最大排队数
+  userMaxRunning:                2,   // 单用户最大并发
+  providerMaxQueued:           100,   // 单 provider 最大排队数
+  providerMaxRunning:            2,   // 单 provider 最大并发
+  capabilityMaxQueued:         100,   // 单能力最大排队数
+  capabilityMaxRunning:          2,   // 单能力最大并发
+  expensiveCapabilityMaxRunning: 1,   // 低优先级（priority ≤ 30）能力最大并发
+  queuedDeadlineMs:  30 * 60 * 1000,   // 排队超时 30 分钟
+  defaultTimeoutMs:          60_000,   // 默认执行超时 60s
+  maxTimeoutMs:     5 * 60 * 1000,   // 最大超时 5 分钟
+};
+```
+
+---
+
+## 三、工具注册与清单
+
+### 3.1 工具域（ToolDomain）
+
+```typescript
+type ToolDomain =
+  | 'library'    // 资料库搜索/聚合
+  | 'todo'      // 待办事项
+  | 'diary'      // 灵感日记
+  | 'file'      // 文件读写/文件夹/移动/重命名/删除
+  | 'media'     // 媒体读取
+  | 'document'   // 文档生成（PDF/Word/PPT/Excel/HTML）
+  | 'memo'      // Memos 备忘录
+  | 'memory'     // 活动记忆
+  | 'download'  // BT/HTTP 下载
+  | 'generation' // 生图
+  | 'unknown';
+```
+
+### 3.2 完整工具清单（Built-in Tools）
+
+#### 资料库（library）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `searchLibrary` | 统一搜索资料库（图片/视频/文档/音频/文件夹） | Query | Low | Fast | None |
+| `aggregateLibrary` | 资料库统计（数量/大小/按类型或月份分组） | Query | Low | Fast | None |
+
+#### 待办（todo）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `searchTodos` | 搜索待办 | Query | Low | Fast | None |
+| `createTodo` | 创建待办 | Create | Low | Fast | Write |
+| `updateTodo` | 更新待办（内容/优先级/截止/完成状态） | Update | Low | Fast | Write |
+| `deleteTodo` | 删除待办 | Delete | Low | Fast | **Destructive** |
+| `deleteAllTodos` | 删除全部待办 | Delete | Low | Fast | **Destructive** |
+
+#### 日记（diary）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `searchDiaryEntries` | 搜索灵感日记 | Query | Low | Fast | None |
+| `createDiaryEntry` | 创建日记 | Create | Low | Fast | Write |
+| `readDiaryEntry` | 读取日记 | Read | Low | Fast | None |
+| `updateDiaryEntry` | 更新日记（含 AI 草稿改写模式） | Update | Low | Fast | Write |
+| `deleteDiaryEntry` | 删除日记 | Delete | Low | Fast | **Destructive** |
+| `deleteAllDiaryEntries` | 删除全部日记 | Delete | Low | Fast | **Destructive** |
+
+#### 文件管理（file）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `readLocalFile` | 读取文件预览/摘要 | Read | Low | Fast | None |
+| `readLocalFileChunk` | 按 contentHandle 读取文件分块 | Read | Low | Fast | None |
+| `summarizeLocalFileChunk` | MapReduce Map 阶段：生成分块摘要 | Read | Medium | Normal | None |
+| `reduceLocalFileSummaries` | MapReduce Reduce 阶段：合并摘要 | Read | Medium | Slow | None |
+| `selectToolResultItems` | 按句柄筛选上一步工具结果 | Query | Low | Fast | None |
+| `deleteLocalFile` | 删除文件/文件夹 | Delete | Low | Fast | **Destructive** |
+| `renameLocalFile` | 重命名文件 | Update | Low | Fast | Write |
+| `createLocalFolder` | 创建文件夹 | Create | Low | Fast | Write |
+| `deleteLocalFolder` | 删除文件夹 | Delete | Low | Fast | **Destructive** |
+| `renameLocalFolder` | 重命名文件夹 | Update | Low | Fast | Write |
+| `moveLocalFile` | 移动文件到目录 | Move | Low | Fast | Write |
+| `writeLocalFile` | 生成文本文件草稿（txt/md/json/html） | Generate | Low | Fast | Draft |
+| `generateHtml` | 生成 HTML 草稿页面 | Generate | Low | Fast | Draft |
+
+#### 媒体（media）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `readLocalImage` | 读取图片元数据和展示路径 | Read | Low | Fast | None |
+
+#### 文档生成（document）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `generatePdf` | 生成 PDF | Generate | Medium | Normal | Draft |
+| `generateWord` | 生成 Word 文档（支持嵌入本地图片） | Generate | Medium | Normal | Draft |
+| `generateExcel` | 生成 Excel 表格 | Generate | Medium | Normal | Draft |
+| `generatePpt` | 生成 PowerPoint 演示文稿 | Generate | High | Slow | Draft |
+| `createDocumentDraft` | 创建文档草稿（Word/PPT/PDF/Excel/HTML 分段生成） | Generate | Low | Fast | Draft |
+| `appendDocumentDraftBlock` | 追加内容块到草稿（章节/幻灯片/工作表/HTML 区块） | Generate | Low | Fast | Draft |
+| `finalizeDocumentDraft` | 完成草稿，生成 artifact | Generate | Medium | Normal | Draft |
+
+#### 备忘录（memo）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `searchMemos` | 搜索 Memos 备忘录 | Query | Low | Fast | None |
+| `createMemo` | 创建备忘录 | Create | Low | Fast | Write |
+| `readMemo` | 读取备忘录详情 | Read | Low | Fast | None |
+| `updateMemo` | 更新备忘录 | Update | Low | Fast | Write |
+| `deleteMemo` | 删除备忘录 | Delete | Low | Fast | **Destructive** |
+| `listMemoTags` | 列出已有标签 | Query | Low | Fast | None |
+
+#### 活动记忆（memory）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `listActivityMemory` | 查询用户历史活动（搜索/打开/预览/下载/采纳/拒绝） | Query | Low | Fast | None |
+
+#### 下载（download）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `searchDownloads` | BT 资源搜索 | Query | Low | Normal | None |
+| `createDownloadJob` | 创建下载任务（BT/qBittorrent 或 HTTP/aria2） | Create | Medium | Normal | Write |
+| `commitDownloadJob` | 提交下载任务（安全扫描后落盘） | Update | Low | Normal | Write |
+| `listDownloadJobs` | 列出下载任务 | Query | Low | Fast | None |
+| `pauseDownloadJob` | 暂停下载任务 | Update | Low | Fast | Write |
+| `resumeDownloadJob` | 继续下载任务 | Update | Low | Fast | Write |
+| `deleteDownloadJob` | 删除/取消下载任务 | Delete | Low | Fast | **Destructive** |
+
+#### 图片生成（generation）
+
+| 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
+|---------|------|----------|------|------|--------|
+| `generateImage` | 生成图片（调用已安装 image.generate 能力） | Generate | High | Slow | Draft |
+
+---
+
+## 四、Tool Manifest 协议
+
+### 4.1 Manifest 文件位置
+
+工具 manifest 定义在 `server/src/services/tools/manifests/` 目录下的 JSON 文件中：
+
+```
+manifests/
+├── library.tools.json    # 资料库工具
+├── todo.tools.json      # 待办工具
+├── diary.tools.json     # 日记工具
+├── file.tools.json      # 文件工具
+├── media.tools.json     # 媒体工具
+├── document.tools.json  # 文档生成工具
+├── memo.tools.json      # Memos 工具
+├── memory.tools.json    # 活动记忆工具
+├── download.tools.json  # 下载工具
+└── prompt-task-frame.lexicon.json  # Prompt Task Frame 词法
+```
+
+### 4.2 ToolManifest 类型定义
+
+```typescript
+interface ToolManifest {
+  id: string;                          // 全局稳定工具 ID
+  domain: ToolDomain;                  // 工具域
+  capabilityIntent?: string;           // 跨应用能力契约（如 image.generate）
+  label: string;                       // 中文显示名称
+  aliases?: string[];                 // 别名（如 generatePresentation）
+  description: string;                 // LLM 看到的工具描述（中文）
+  handlerId: string;                  // 内部 handler 路由 ID（如 library.search）
+  inputSchema: Record<string, any>;     // JSON Schema 参数定义
+  confirmation?: 'none' | 'required';  // 是否需要用户确认
+  pauseOnAmbiguousEntity?: boolean;    // 歧义时是否暂停等待确认
+  resultFormatterId?: string;          // 结果格式化器 ID
+  timeoutMs?: number;                  // 超时毫秒（默认按能力策略）
+  visibleInProvider?: ('openai')[];    // 可见提供者
+  catalog?: ToolCatalogMetadata;         // Catalog 元数据
+}
+```
+
+### 4.3 Catalog 元数据
+
+```typescript
+interface ToolCatalogMetadata {
+  tags?: string[];                    // 标签（用于语义匹配）
+  outputFileTypes?: string[];          // 输出文件类型（如 ["pdf", "docx"]）
+  intents?: ToolCatalogIntent[];        // 意图枚举
+  examples?: string[];               // 正例
+  negativeExamples?: string[];         // 负例
+  entityTypes?: string[];             // 实体类型（如 ["file", "todo"]）
+  operationKind?: ToolCatalogOperationKind;
+  costClass?: ToolCatalogCostClass;
+  latencyClass?: ToolCatalogLatencyClass;
+  sideEffectLevel?: ToolCatalogSideEffectLevel;
+}
+
+// 操作类型
+enum ToolCatalogOperationKind {
+  Query      = 1,  // 搜索/查询
+  Read      = 2,  // 读取
+  Create    = 3,  // 创建
+  Update    = 4,  // 更新
+  Delete    = 5,  // 删除
+  Move      = 6,  // 移动
+  Generate  = 7,  // 生成
+  Manage    = 8,  // 管理
+}
+
+// 成本等级
+enum ToolCatalogCostClass {
+  Low    = 1,
+  Medium = 2,
+  High   = 3,
+}
+
+// 延迟等级
+enum ToolCatalogLatencyClass {
+  Fast   = 1,
+  Normal = 2,
+  Slow   = 3,
+}
+
+// 副作用等级（决定工具规划时的安全策略）
+enum ToolCatalogSideEffectLevel {
+  None        = 1,  // 无副作用（只读查询）
+  Draft       = 2,  // 生成草稿（不直接落盘）
+  Write       = 3,  // 写入数据
+  Destructive = 4,  // 删除/不可撤销操作
+  External    = 5,  // 外部副作用（公网请求/下载）
+}
+```
+
+### 4.4 CatalogIntent 意图枚举
+
+```typescript
+enum ToolCatalogIntent {
+  Unknown             =  0,
+  FileSearch          =  1,  // 文件搜索
+  FileRead            =  2,  // 文件读取
+  FileWrite           =  3,  // 文件写入
+  FileMutation        =  4,  // 文件修改/移动/重命名
+  Todo                =  5,  // 待办
+  Diary               =  6,  // 日记
+  Memo                =  7,  // 备忘录
+  DocumentGeneration  =  8,  // 文档生成
+  ImageGeneration    =  9,  // 生图
+  MediaRead          = 10,  // 媒体读取
+  AppManagement      = 11,  // 应用管理
+  Statistics         = 12,  // 统计
+  ActivityMemory      = 13,  // 活动记忆
+  DownloadSearch     = 14,  // 下载搜索
+  DownloadCreate     = 15,  // 创建下载任务
+  DownloadManage     = 16,  // 下载管理
+}
+```
+
+---
+
+## 五、Capability Core API
+
+### 5.1 API 路由
+
+所有 API 需通过 `authMiddleware` 鉴权，用户身份注入 `userId`/`role`/`capabilities`/`scopes`。
+
+#### 列出能力
+
+```
+GET /api/capabilities
+```
+
+返回当前用户可发现的、声明了 `exposure.userApi: true` 的能力列表。
+
+#### 获取能力详情
+
+```
+GET /api/capabilities/{capabilityId}
+```
+
+#### 调用能力（同步/异步）
+
+```
+POST /api/capabilities/{capabilityId}/invoke
+Content-Type: application/json
+```
+
+**请求体**：
 
 ```json
 {
-  "agentCapabilities": [
-    {
-      "id": "image.generate",
-      "name": "Generate Image",
-      "description": "Generate an image from a prompt.",
-      "category": "media",
-      "domain": "generation",
-      "capabilityIntent": "image.generate",
-      "version": "1.0.0",
-      "enabled": true,
-      "tags": ["image", "generation"],
-      "catalog": {
-        "operationKind": 7,
-        "costClass": 3,
-        "latencyClass": 3,
-        "sideEffectLevel": 2,
-        "outputFileTypes": ["image/png"]
-      },
-      "tool": {
-        "toolName": "myAppGenerateImage",
-        "endpoint": {
-          "type": "http",
-          "path": "/v1/tools/generate-image"
-        },
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "prompt": { "type": "string" },
-            "aspectRatio": { "type": "string", "enum": ["1:1", "16:9", "9:16"] }
-          },
-          "required": ["prompt"]
-        },
-        "resultSchema": {
-          "type": "object",
-          "properties": {
-            "artifacts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "mimeType": { "type": "string" },
-                  "url": { "type": "string" }
-                }
-              }
-            }
-          }
-        },
-        "requiredPermissions": ["app_tool_call", "file_write"],
-        "timeoutMs": 120000,
-        "requiresConfirmation": false,
-        "authPolicy": "nexusgen_user",
-        "isolationMode": "delegated_sandbox",
-        "socketTransport": "http"
-      }
-    }
+  "arguments": { ... },       // 工具参数
+  "mode": 1                    // 1=sync, 2=async, 3=sync_wait（可选，默认按能力策略）
+}
+```
+
+**mode 枚举**：
+- `1`（或 `mode: 1`）：同步执行
+- `2`（或 `async: true` / `mode: 2`）：异步入队
+- `3`（或 `wait: true` / `mode: 3`）：同步等待（入队后轮询直到完成）
+
+**同步响应**：
+
+```json
+{
+  "mode": 1,
+  "result": {
+    "success": true,
+    "files": [...],
+    "total": 9,
+    "message": "找到 9 个资料库资源"
+  }
+}
+```
+
+**异步响应**：
+
+```json
+{
+  "mode": 2,
+  "job": {
+    "id": "uuid-xxx",
+    "capabilityId": "searchLibrary",
+    "status": 1,
+    "priority": 0,
+    "attempts": 0,
+    "queuedAt": "2026-06-10T00:00:00Z"
+  }
+}
+```
+
+#### 查询 Job
+
+```
+GET /api/capabilities/-/jobs
+GET /api/capabilities/-/jobs/{jobId}
+```
+
+**Job 状态枚举**：
+- `1`：queued（排队中）
+- `2`：running（执行中）
+- `3`：succeeded（成功）
+- `4`：failed（失败）
+- `5`：cancelled（取消）
+
+#### 取消 Job
+
+```
+POST /api/capabilities/-/jobs/{jobId}/cancel
+```
+
+#### 队列状态
+
+```
+GET /api/capabilities/-/queue/status
+```
+
+返回全局队列状态、各状态计数和按 key 分组的活跃计数。
+
+### 5.2 Runtime Access API
+
+用于 Agent runtime（如 Hermes）动态发现和调用能力。
+
+#### 列出 runtime 可访问的能力
+
+```
+GET /api/capabilities/-/runtime-access/{runtimeId}
+```
+
+#### 调用 runtime 可访问的能力
+
+```
+POST /api/capabilities/-/runtime-access/{runtimeId}/{capabilityId}/invoke
+```
+
+runtime 通过自己的 `runtimeToolAccess` 策略过滤后，只能调用匹配的能力。
+
+### 5.3 Tool Catalog API
+
+#### 搜索工具
+
+```
+GET /api/capabilities/-/tools/search?keywords=pdf,搜索&intent=document&domain=file
+```
+
+#### 按意图解析工具
+
+```
+GET /api/capabilities/-/tools/by-intent/{intent}
+```
+
+#### 获取完整工具 Catalog
+
+```
+GET /api/capabilities/-/tools
+```
+
+---
+
+## 六、MCP 适配协议
+
+NexusGen MCP Adapter 将 Capability Core 的 runtime-access 接口暴露为标准 MCP Streamable HTTP 端点。
+
+### 6.1 端点
+
+```
+POST /api/mcp/{runtimeId}
+```
+
+当前版本：`2025-03-26`
+
+### 6.2 支持的方法
+
+| 方法 | 说明 |
+|------|------|
+| `initialize` | 初始化连接 |
+| `ping` | 保活 |
+| `tools/list` | 列出该 runtime 可访问的工具（经过 `runtimeToolAccess` 策略过滤） |
+| `tools/call` | 调用工具 |
+
+### 6.3 tools/list
+
+通过 `GET /api/capabilities/-/runtime-access/{runtimeId}` 获取过滤后的工具列表，返回 MCP 格式的 tool 列表。
+
+### 6.4 tools/call
+
+通过 `POST /api/capabilities/-/runtime-access/{runtimeId}/{capabilityId}/invoke` 调用，沿用原有权限、队列、审计、filegateway 与 generated artifact 交付逻辑。
+
+### 6.5 生成的 Artifact 格式
+
+MCP 响应中，生成的文件/图片/文档通过 `structuredContent` 返回：
+
+```json
+{
+  "generatedArtifacts": {
+    "items": []
+  },
+  "draftFile": {
+    "previewUrl": "/api/generated-artifacts/.../preview",
+    "downloadUrl": "/api/generated-artifacts/.../download",
+    "saveUrl": "/api/generated-artifacts/.../save"
+  }
+}
+```
+
+客户端应使用 `structuredContent` 做 UI 卡片展示，`content` 仅作为人类可读摘要。
+
+---
+
+## 七、Agent Skill 系统
+
+### 7.1 Skill 定义
+
+Agent Skill 是注入到 Agent prompt 的上下文块，帮助 LLM 了解特定领域知识、使用约束和操作流程。
+
+```typescript
+interface AgentSkill {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  sourcePath: string;      // Skill 内容文件路径
+  installPath: string;
+  installed: boolean;
+  cliDependencies: string[];
+  state: 'active' | 'stopped' | 'available';
+  relativePath?: string;
+  stoppedPath?: string;
+  sourceType: 'builtin' | 'local' | 'center';
+  sourceUrl?: string;
+  skillMdUrl?: string;
+  tags?: string[];
+  version?: string;
+}
+
+interface AgentSkillContextBlock {
+  skillId: string;
+  name: string;
+  category: string;
+  content: string;  // SKILL.md 文件内容
+}
+```
+
+### 7.2 Skill 内容格式
+
+Skill 内容通过 `SKILL.md` 文件定义，格式：
+
+```markdown
+---
+name: photo-index
+description: Legacy FG-CLIP-only photo search
+category: media
+---
+
+# Photo Index
+
+## Purpose
+...（具体使用说明和约束）
+```
+
+### 7.3 Skill 加载链路
+
+```
+listActiveAgentSkillContextBlocks()
+  ├── listAgentSkillsWithCenter()
+  │     ├── listSkillRecords()      // 扫描本地 skill 目录
+  │     ├── fetchCenterSkills()       // 从 center-gateway API 获取远程 skill
+  │     └── getUserSkillStateMap()   // 用户启用状态
+  ├── scoreSkillForPrompt()          // 按 prompt 相关性打分
+  └── 返回 AgentSkillContextBlock[]    // 注入 Agent prompt（默认最多 3 个，最多 6 个）
+```
+
+### 7.4 Builtin Skill 路径
+
+```typescript
+const BUILTIN_SKILL_RELATIVE_PATHS: Record<string, string> = {
+  'photo-index':       'media/photo-index',
+  'photo-search-card': 'media/photo-search-card',
+  'h5-photo-album':    'media/h5-photo-album',
+};
+```
+
+### 7.5 Skill 与 Capability 的关系
+
+Skill 和 Capability 是两个独立体系：
+
+- **Skill**：注入到 Agent prompt 的知识块，帮助 LLM 理解领域约束和操作流程
+- **Capability**：通过 Tool Manifest 声明的实际可调用能力
+
+一个 Capability 可以被 Skill 引用，但不能在 Skill 中声明新的 Capability。
+
+---
+
+## 八、Agent Workflow 系统
+
+### 8.1 Workflow 适用场景
+
+当用户请求涉及**多步骤有依赖的工具调用**时，Agent 会自动将工具调用编排为 DAG 执行。
+
+### 8.2 Workflow 规划器
+
+#### 基于规则的规划器（agentWorkflowPlanner.ts）
+
+- 检测工具调用序列是否需要 workflow（需要 2+ 个有依赖的工具）
+- 自动处理 `sourceHandle`、`handleId`、`fileId` 的连接
+
+#### LLM 规划器（agentWorkflowLlmPlanner.ts）
+
+- 使用专门的 LLM 生成 DAG 结构
+- 过滤不安全工具（`sideEffectLevel > Draft` 或需要 confirmation 的工具）
+- 返回 `{ status: 'planned' | 'no_workflow' | 'failed', plan, confidence }`
+
+### 8.3 Workflow 类型定义
+
+```typescript
+enum AgentWorkflowNodeKind {
+  Tool = 1,
+}
+
+enum AgentWorkflowNodeStatus {
+  Pending  = 1,
+  Running  = 2,
+  Succeeded = 3,
+  Failed   = 4,
+  Skipped  = 5,
+}
+
+interface AgentWorkflowToolNode {
+  id: string;
+  kind: AgentWorkflowNodeKind.Tool;
+  dependsOn?: string[];    // 依赖节点 ID
+  toolCallId?: string;
+  toolName: string;       // 工具名
+  args: Record<string, AgentWorkflowInput>;
+}
+
+interface AgentWorkflowPlan {
+  id: string;
+  label: string;
+  nodes: AgentWorkflowNode[];
+  context?: Record<string, unknown>;
+}
+```
+
+### 8.4 Workflow 执行
+
+```typescript
+// agent-workflow/agentWorkflowExecutor.ts
+export async function executeAgentWorkflow(input: ExecuteAgentWorkflowInput): Promise<ExecuteAgentWorkflowResult>
+```
+
+**关键特性**：
+- **依赖排序**：拓扑排序 `orderedWorkflowNodes()`
+- **并行执行**：默认最多 3 个节点并行 `DEFAULT_WORKFLOW_PARALLELISM = 3`
+- **节点就绪检测**：`readyWorkflowNodes()` 检查依赖是否完成
+- **Capability 集成**：通过 `executeCapabilityManagedToolCall()` 执行每个节点
+
+### 8.5 Source Handle 传递
+
+Workflow 中通过句柄传递搜索结果，避免完整 JSON 复制。节点间通过 `sourceHandle`/`handleId` 字段引用上游结果。
+
+---
+
+## 九、Prompt Task Frame 语义层
+
+Prompt Task Frame 是 LLM 理解用户意图到工具调用的中间语义层。
+
+### 9.1 Lexicon 文件
+
+`prompt-task-frame.lexicon.json` 定义了：
+
+```json
+{
+  "explicitOutputFileTypes": ["pdf", "docx", "xlsx", "pptx", "html", "txt", ...],
+  "mimeOutputTypeAliases": { ... },
+  "outputFileTypeAliases": { "word": "docx", "文档": "docx", ... },
+  "operations": [...],       // 操作词
+  "resourceTypes": [...],    // 资源类型
+  "visualAttributes": [...],  // 视觉属性（人像等）
+  "deliverableDefaults": [...],  // 默认输出格式
+  "semanticPrototypes": [...]    // 语义原型（高权重模式）
+}
+```
+
+### 9.2 操作词枚举
+
+```json
+{
+  "search":    ["搜索", "查找", "找一下", "筛选", ...],
+  "read":      ["打开", "读取", "预览", "open", "preview"],
+  "generate":  ["生成", "创建", "generate", "create"],
+  "count":     ["统计", "多少个", "count", "statistics"],
+  "todo":      ["待办", "待办任务"],
+  "diary":     ["日记", "diary"],
+  "memo":      ["备忘", "memo"]
+}
+```
+
+### 9.3 资源类型
+
+```json
+{
+  "image":     ["图片", "照片", "image", "picture", "photo", "海报", "插画"],
+  "video":     ["视频", "影片", "video", "movie"],
+  "audio":     ["音频", "音乐", "audio", "music"],
+  "document":  ["文档", "文稿", "报告", "document"],
+  "download":  ["下载", "bt", "torrent", "magnet", "种子"]
+}
+```
+
+### 9.4 语义原型（高权重模式）
+
+```json
+{
+  "id": "image.person.search",
+  "threshold": 0.58,
+  "operations": ["search"],
+  "resourceTypes": ["image"],
+  "visualAttributes": ["person"],
+  "texts": [
+    "find photos that contain people or portraits",
+    "找到有人物或人像的照片"
   ]
 }
 ```
 
-### 字段说明
+语义原型定义了高权重模式，当 prompt 匹配时系统会优先考虑对应工具。
 
-`id` 是应用内稳定能力 ID。升级版本时不能随意改变，否则系统会认为这是新能力。
+---
 
-`capabilityIntent` 是跨应用的能力契约，不是 provider 工具名。LLM 和一方
-runtime 可以选择稳定工具或 intent；系统再把 `image.generate` 解析到当前已安装、
-可用且有权限的 provider，例如 `sensenovaGenerateImage`。生产者应用不得把自己的
-`toolName` 写成系统内置工具名来抢占入口，应该使用应用私有工具名，并声明对应
-`capabilityIntent`。
+## 十、Tool Result 与 Artifact 交付
 
-`domain` 是通用能力域，消费者 runtime 应按 domain 做能力发现策略。当前常用
-值包括 `file`、`media`、`download`、`generation` 等，不要使用应用名或 runtime
-名作为 domain。
+### 10.1 Tool Result 规范化
 
-`catalog` 使用数字枚举描述操作类型、成本、延迟和副作用。高成本或高延迟能力会
-默认进入异步队列治理。
+所有工具执行结果都会经过 `normalizeToolResultForDelivery()` 规范化：
 
-`tool.toolName` 是 NexusGen 对外暴露的工具名。它必须全局稳定，并且不能复用已有工具名表达不同语义。
+- 文件结果存入 SQLite snapshot（TTL 7 天），返回 `handleId`
+- `clientResult` 包含最多 20 条压缩预览数据
+- `modelSummary` 包含人类可读的摘要（含句柄引用）
+- 生成的文件通过 `generatedArtifacts` 返回 artifact URL
 
-`tool.endpoint.path` 是应用实现的 HTTP 路径。路径必须以单个 `/` 开头，不能包含 `.` 或 `..` 路径段。
+### 10.2 工具结果快照表
 
-`tool.inputSchema` 和 `tool.resultSchema` 使用 JSON Schema object。Schema 是模型工具调用、API 校验、UI 表单和文档生成的共同契约。
+```
+table: tool_result_snapshots
+  - id: string (UUID)
+  - user_id: string
+  - session_id: string | null
+  - tool_name: string
+  - kind: ToolResultHandleKind (1=Generic, 2=FileSet, 3=ArtifactSet, 4=TodoSet, 5=DiarySet, 6=Table)
+  - label: string
+  - item_count: number
+  - payload_json: string (JSON with items + total)
+  - created_at: string
+  - expires_at: string
 
-`tool.requiredPermissions` 必须只使用系统支持的权限枚举：
-
-```text
-file_read
-file_write
-file_delete
-media_read
-app_manage
-app_tool_call
-external_mcp_call
-network_request
-shell_run
-system_admin
+table: tool_result_snapshot_access_logs
+  - id, snapshot_id, user_id, action, status, item_count, reason, created_at
 ```
 
-`tool.authPolicy` 可选值：
+### 10.3 selectToolResultItems 选择器格式
 
-- `nexusgen_user`：由 NexusGen 带用户上下文调用，是常规应用能力的默认值。
-- `app_internal`：只允许应用内部或系统内部调用，用户态 Agent 和用户 API 不直接调用。
+通过 `toolResultSnapshotService.selectToolResultItems()` 实现按句柄筛选：
 
-`tool.isolationMode` 当前应用能力必须使用 `delegated_sandbox`。外部 provider 不能声明为进程内可信执行。
+```typescript
+interface ToolResultSelector {
+  predicates?: {
+    field: ToolResultPredicateField;   // 1=name, 2=path, 3=mimeType, 4=extension, 5=resourceType, 6=updatedAt
+    op: ToolResultPredicateOperator;      // 1=equals, 2=contains, 3=startsWith, 4=in, 5=>, 6=>=, 7=<, 8=<=
+    value: any;                          // 单值或数组
+  }[];
+  logic?: ToolResultSelectorLogic;        // 1=AND, 2=OR
+  offset?: number;
+  limit?: number;
+  sort?: {
+    field: ToolResultPredicateField;
+    direction: ToolResultSelectorSortDirection;  // 1=Asc, 2=Desc
+  };
+}
+```
 
-`tool.socketTransport` 可选值：
+---
 
-- `http`：NexusGen 通过应用容器 HTTP endpoint 调用。
-- `unix_http`：NexusGen 通过受控 Unix socket 调用；此时必须声明 `tool.socketPath`。
+## 十一、环境契约
 
-## 本地安装器与升级协议
+### 11.1 三种环境
 
-大型 runtime 应用必须把安装器包、运行时代码、模型资产、workspace 和 Docker 镜像分层处理。升级应用版本时，不允许要求用户先卸载再重装；卸载重装会导致巨大镜像、模型或 runtime 资产重复准备，且容易破坏用户已有任务状态。
+| 环境 | 用途 | 数据来源 | 允许访问 |
+|------|------|----------|----------|
+| local simulator | 开发者本机开发和自动化测试 | fixture、临时 artifact、模拟用户上下文 | 只访问本地模拟 broker |
+| device staging | NAS 设备安装前/安装后联调 | NexusGen staging API、真实权限、真实队列 | 只访问 NexusGen mediated API |
+| release production | 应用市场正式发布 | NexusGen production API、真实用户授权 | 只访问 manifest 声明的受控能力 |
 
-`component` 中的一方本地安装器字段：
+### 11.2 App Broker 协议
+
+应用必须遵循统一的 broker 接口：
+
+#### 读取文件
+
+```http
+POST /v1/files/read
+Content-Type: application/json
+```
+
+```json
+{
+  "fileRef": { "id": "file-id" },
+  "range": { "offset": 0, "limit": 1048576 }
+}
+```
+
+#### 写入 artifact
+
+```http
+POST /v1/artifacts/create
+Content-Type: application/json
+```
+
+```json
+{
+  "name": "generated.png",
+  "mimeType": "image/png",
+  "source": {
+    "type": 1,
+    "path": "/workspace/outputs/generated.png"
+  }
+}
+```
+
+`source.type`：`1`=本地工作区文件，`2`=远程 URL，`3`=inline small payload。
+
+### 11.3 安装器生命周期
 
 ```json
 {
@@ -149,455 +884,145 @@ system_admin
     "installScript": "scripts/install-app.sh",
     "continueScript": "scripts/continue-install.sh",
     "updateScript": "scripts/update-app.sh",
-    "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://example.invalid/example-runtime.tar.gz",
-    "installerPackageSha256": "64-char-lowercase-sha256",
-    "installerPackageVersion": "202606",
-    "installerPackageArchiveType": 1
+    "uninstallScript": "scripts/uninstall-app.sh"
   }
 }
 ```
 
-脚本语义：
+脚本参数：`--source-root <path> --install-root <path>`
 
-- `installScript`：首次安装。可以复制运行时代码、安装 systemd、准备镜像和检查模型资产。
-- `continueScript`：继续未完成安装。用于模型下载完成后继续启动，不得清理已下载资产。
-- `updateScript`：应用版本升级。只替换应用运行时代码、manifest、skill 和服务定义，必须保留模型目录、workspace、任务状态、下载缓存和已有 Docker 镜像。
-- `uninstallScript`：卸载。默认只删除应用运行态；只有用户选择深度清理时才删除应用专属镜像或资产。
+安装状态枚举：
+- `1`：安装或升级中
+- `2`：已安装并处于 staged/stopped
+- `3`：模型或外部资产待准备
+- `4`：失败
+- `5`：运行中
 
-脚本参数统一为：
+---
 
-```bash
---source-root <path>
---install-root <path>
+## 十二、开发检查清单
+
+### 12.1 发布前必检项
+
+- [ ] `agentCapabilities` 中每个 `id` 和 `toolName` 全局稳定且不冲突
+- [ ] `inputSchema` 覆盖所有必填参数，无遗漏
+- [ ] `requiredPermissions` 最小化，没有多申请权限
+- [ ] 高风险能力设置 `confirmation: "required"`
+- [ ] 慢能力支持异步调用，结果可通过 job 查询
+- [ ] endpoint 只接受声明 schema 内的参数，不依赖隐藏环境变量
+- [ ] 错误响应使用稳定 numeric code，不依赖自然语言错误文本
+- [ ] 不返回未脱敏的内部路径、密钥、token 或容器环境
+- [ ] 安装、启动、停止、升级后能力仍可被注册表正确发现
+- [ ] `app-store.json` 中 `domain` 使用系统定义的标准值，不使用应用名
+- [ ] `capabilityIntent` 与系统已定义的 intent 对齐（参考 `toolCatalogIntent` 枚举）
+
+### 12.2 本地开发完成前
+
+- [ ] 应用可通过 local simulator 跑通所有声明能力
+- [ ] 所有文件输入都是 `fileRef`，不是路径字符串
+- [ ] 所有输出先进入 artifact draft
+- [ ] 本地 fixture 不进入发布包
+- [ ] 本地和发布使用同一套 endpoint 请求/响应结构
+
+### 12.3 发布包清单
+
+**必须包含**：
+- `manifests/app-store.json`（含 `agentCapabilities`）
+- runtime 代码和静态资源
+- installer scripts（`installScript`/`updateScript`/`uninstallScript`）
+- systemd 或 compose 定义
+- 默认配置模板
+- capability manifest
+
+**不得包含**：
+- `dev/local-app-broker.json`
+- fixture 数据
+- 本地 mock server
+- 开发机绝对路径
+- 未声明权限的访问脚本
+- 一次性 seed 脚本
+
+---
+
+## 附录：旧文档差异对照
+
+以下内容已在最新代码中**发生变化或新增**，旧文档（`first-party-marketplace-apps/docs/CAPABILITY_APP_DEVELOPMENT.md`）中的以下描述需要同步更新：
+
+### A.1 新增/变化的能力
+
+| 项目 | 旧描述 | 最新状态 |
+|------|--------|----------|
+| **ToolCatalogIntent** | 最多到 10 个 | 新增 `DownloadSearch=14`、`DownloadCreate=15`、`DownloadManage=16` |
+| **Agent Workflow** | 旧文档未提及 | 新增完整 Workflow 系统（LLM Planner + 规则 Planner，并行度 3） |
+| **selectToolResultItems** | 旧文档只简述 | 新增完整选择器格式（predicates/offset/limit/sort） |
+| **Tool Result Snapshot** | 旧文档未提及 | 新增 SQLite snapshot 机制（TTL 7 天，句柄引用） |
+| **Prompt Task Frame Lexicon** | 旧文档未提及 | 新增 `prompt-task-frame.lexicon.json` 语义原型系统 |
+| **document.tools.json** | 旧文档未覆盖 | 新增 `createDocumentDraft`/`appendDocumentDraftBlock`/`finalizeDocumentDraft` 分段生成 |
+| **memos.tools.json** | 旧文档未覆盖 | 新增完整 Memos 工具链（6 个工具） |
+| **memory.tools.json** | 旧文档未覆盖 | 新增 `listActivityMemory` 活动记忆工具 |
+| **aggregateLibrary** | 旧文档未覆盖 | 新增 `aggregateLibrary` 统计工具 |
+| **CapabilityQueuePolicy** | 旧文档未提及 | 新增完整队列策略（WORKER_CONCURRENCY=2，SYNC_WAIT_BUFFER_MS=30s） |
+| **CapabilityExposurePolicy** | 旧文档未提及 | 新增 `descriptorExposurePolicySnapshot` 暴露策略 |
+
+### A.2 已稳定的枚举值
+
+以下枚举已在代码中**稳定**，应用开发时应直接引用：
+
+```typescript
+// 操作类型（已稳定）
+ToolCatalogOperationKind.Query = 1
+ToolCatalogOperationKind.Read = 2
+ToolCatalogOperationKind.Create = 3
+ToolCatalogOperationKind.Update = 4
+ToolCatalogOperationKind.Delete = 5
+ToolCatalogOperationKind.Move = 6
+ToolCatalogOperationKind.Generate = 7
+ToolCatalogOperationKind.Manage = 8
+
+// 副作用等级（已稳定）
+ToolCatalogSideEffectLevel.None = 1
+ToolCatalogSideEffectLevel.Draft = 2
+ToolCatalogSideEffectLevel.Write = 3
+ToolCatalogSideEffectLevel.Destructive = 4
+ToolCatalogSideEffectLevel.External = 5
+
+// 执行模式（已稳定）
+CapabilityExecutionMode.Sync = 1
+CapabilityExecutionMode.Async = 2
+CapabilityExecutionMode.SyncWait = 3
+
+// Job 状态（已稳定）
+CapabilityJobStatus.Queued = 1
+CapabilityJobStatus.Running = 2
+CapabilityJobStatus.Succeeded = 3
+CapabilityJobStatus.Failed = 4
+CapabilityJobStatus.Cancelled = 5
 ```
 
-### Docker 时区契约
+### A.3 旧文档 `agentCapabilities.tool.endpoint.type` 变更
 
-应用市场安装的 Docker runtime 必须继承 NAS 系统时区。基础安装包会在 `/etc/nas/nas.env` 写入 `NAS_TIMEZONE`；如果宿主机能读取系统时区，则使用宿主机时区，否则默认 `Asia/Shanghai`。应用市场后端在创建容器和执行本地安装器脚本时统一注入 `NAS_TIMEZONE` 与 `TZ`，应用不得自行硬编码其它默认时区。
+旧文档描述 `endpoint.type` 可选 `http`/`unix_http`。**最新代码中**：
+- endpoint type 在 Tool Provider Layer 处理，manifest 中只需声明 `path`
+- Unix socket transport 由 `socketTransport` 字段单独控制
+- 应用应优先使用 HTTP transport
 
-由 Store 直接创建的 Docker 应用不需要额外配置，容器环境会自动包含：
+### A.4 旧文档权限枚举差异
 
-```bash
-NAS_TIMEZONE=<system-timezone>
-TZ=<system-timezone>
-```
+旧文档列出的权限枚举值已整合到 `ToolPermission`：
 
-使用本地安装器或 `docker compose` 的应用，compose 文件必须显式复用统一时区变量：
-
-```yaml
-x-nas-timezone-env: &nas-timezone-env
-  NAS_TIMEZONE: ${NAS_TIMEZONE:-Asia/Shanghai}
-  TZ: ${NAS_TIMEZONE:-Asia/Shanghai}
-
-services:
-  app-runtime:
-    environment:
-      <<: *nas-timezone-env
-```
-
-如果应用确实需要与 NAS 系统不同的业务时区，必须在 manifest 或安装文档中声明原因，并作为应用自身配置项暴露给用户；不得在安装脚本中静默覆盖 `NAS_TIMEZONE` 或 `TZ`。
-
-脚本状态文件必须写入系统指定状态目录，使用数字枚举表达状态，不使用自然语言作为机器可读状态：
-
-```json
-{
-  "schema_version": 1,
-  "component_id": "ai.example-runtime",
-  "install_status": 2,
-  "reason": 0,
-  "phase": 8,
-  "progress_percent": 100,
-  "detail_code": 0,
-  "updated_at": "2026-06-04T00:00:00Z",
-  "install_root": "/opt/nas-stack/apps/example-runtime"
+```typescript
+enum ToolPermission {
+  FileRead         = "file_read",
+  FileWrite        = "file_write",
+  FileDelete       = "file_delete",
+  MediaRead       = "media_read",
+  AppManage       = "app_manage",
+  AppToolCall     = "app_tool_call",
+  ExternalMcpCall = "external_mcp_call",
+  NetworkRequest  = "network_request",
+  ShellRun       = "shell_run",
+  SystemAdmin     = "system_admin",
 }
 ```
 
-`install_status`：
-
-- `1`：安装或升级中。
-- `2`：已安装并处于 staged/stopped。
-- `3`：模型或外部资产待准备。
-- `4`：失败。
-- `5`：运行中。
-
-`phase`：
-
-- `1`：排队或准备。
-- `2`：复制或替换文件。
-- `3`：激活 skill/capability 资源。
-- `4`：安装或刷新服务。
-- `5`：准备镜像/资产。
-- `6`：等待模型资产。
-- `7`：启动或重启 runtime。
-- `8`：完成。
-- `9`：失败。
-
-升级脚本必须满足：
-
-- 不执行 `docker image rm`。
-- 不删除模型目录、workspace、下载缓存和任务数据库。
-- 不把本来停止的 runtime 拉起；如升级前处于运行态，升级后可以恢复运行。
-- 先停止旧 runtime，再原子替换 `appRoot`，失败时应尽量回滚旧 `appRoot`。
-- 升级完成后重新安装服务定义并重新激活 skill；NexusGen 会在安装器返回后刷新 capability registry。
-
-NexusGen 更新流程：
-
-1. 应用市场发布新 `version` 或 `installerPackageVersion`。
-2. NAS 端发现 `installedVersion != latestVersion`，前端显示更新按钮。
-3. 用户点击更新，调用 `POST /api/store/apps/{id}/update`。
-4. 本地安装器应用必须通过 `updateScript` 完成增量升级。
-5. 后端写入新的 `installedVersion` 并刷新 agent/capability 工具发现。
-
-## 应用 Endpoint 协议
-
-能力 endpoint 接收 `POST` 请求，Content-Type 为 `application/json`。
-
-HTTP transport 的请求体：
-
-```json
-{
-  "name": "generateImage",
-  "arguments": {
-    "prompt": "A product poster for a NAS device",
-    "aspectRatio": "1:1"
-  },
-  "context": {
-    "userId": "user-id"
-  }
-}
-```
-
-Unix HTTP transport 的请求体直接是调用参数：
-
-```json
-{
-  "prompt": "A product poster for a NAS device",
-  "aspectRatio": "1:1"
-}
-```
-
-应用必须返回 JSON object。成功响应建议包含业务结果，不需要额外包一层 `ok`，但可以保留领域内状态字段。
-
-```json
-{
-  "artifacts": [
-    {
-      "mimeType": "image/png",
-      "url": "/api/generated-artifacts/example.png"
-    }
-  ]
-}
-```
-
-失败时返回非 2xx 状态码，并返回结构化错误：
-
-```json
-{
-  "error": {
-    "code": 1001,
-    "message": "prompt is required"
-  }
-}
-```
-
-错误码应使用数字或稳定枚举，不要让调用方依赖自然语言错误文本判断状态。
-
-## Edge Proxy 入口协议
-
-有网页入口、HTTP 控制台、dashboard 或 iframe 嵌入页面的 Marketplace 应用，必须显式声明并注册 edge-proxy 路由。不要假设应用只要暴露宿主端口，云端入口、App 模式或 iframe 就能自动访问到它。
-
-默认嵌入入口是同源 basePath：
-
-```text
-/apps/<app-id>/
-```
-
-edge-proxy 根据 `/apps/<app-id>/` 解析目标应用，并在转发给上游时剥离该前缀：
-
-```text
-/apps/agent.hermes-runtime/              -> upstream /
-/apps/agent.hermes-runtime/v1/status     -> upstream /v1/status
-```
-
-这条链路不依赖 Service Worker，因此适用于 LAN HTTP IP 访问。Service Worker 只能作为 HTTPS 或 localhost 下的 header 注入增强，不得作为 Marketplace Web 应用嵌入的基础路由能力。
-
-edge-proxy 当前支持两种上游发现方式：
-
-- 静态上游：`nas_nexusgen_edge.service_upstreams` 和 `/var/lib/nas/edge-proxy.d/*.json` 片段。
-- 动态容器索引：Docker container labels，包括 `com.nexusgen.store.app_id`、`com.nexusgen.store.user_id`、`com.nexusgen.store.web_port`。
-
-由 NexusGen Store 后端直接创建的普通 Docker 应用可以使用动态容器索引。使用自带安装器、`docker compose` 或 systemd 管理的应用不会自动获得这些 labels，必须在启动时写入 edge-proxy 片段。
-
-### 路由片段
-
-本地安装器应用启动时应写入：
-
-```text
-/var/lib/nas/edge-proxy.d/<app-id>.json
-```
-
-示例：
-
-```json
-{
-  "service_upstreams": {
-    "agent.hermes-runtime": {
-      "host": "127.0.0.1",
-      "port": 38645
-    },
-    "hermes-agent-runtime": {
-      "host": "127.0.0.1",
-      "port": 38645
-    }
-  }
-}
-```
-
-片段规则：
-
-- 文件名必须稳定，建议使用 `<app-id>.json`。
-- `service_upstreams` 的 key 必须使用稳定服务名，不要使用容器 ID、临时端口名或自然语言标题。
-- `host` 和 `port` 指向应用在宿主可访问的本地入口。若应用只绑定 `127.0.0.1`，edge-proxy 仍可转发。
-- 启动脚本写入片段，停止脚本和卸载脚本删除片段。
-- 更新脚本替换运行时代码后，必须重新安装或重写片段。
-- edge-proxy 默认周期扫描 `/var/lib/nas/edge-proxy.d`，应用不应要求重启 edge-proxy。
-
-### 调用方式
-
-调用方通过 edge-proxy 访问指定应用时，推荐使用同源 basePath：
-
-```http
-GET /apps/agent.hermes-runtime/
-```
-
-edge-proxy 会按路径中的 app id 解析上游，然后剥离 `/apps/agent.hermes-runtime` 前缀转发。应用页面内资源和 API 应支持非根路径部署，优先使用相对路径或运行时 base path：
-
-```html
-<script src="./assets/app.js"></script>
-```
-
-```js
-fetch(new URL('api/status', window.location.href))
-```
-
-不要在 basePath-compatible 应用里写死站点根路径：
-
-```html
-<script src="/assets/app.js"></script>
-```
-
-```js
-fetch('/api/status')
-```
-
-HTTP API 调试或非 iframe 请求也可以带服务标识 header：
-
-```http
-GET /
-x-nas-service: agent.hermes-runtime
-```
-
-edge-proxy 会按 `x-nas-service` 解析上游，然后转发到对应 `service_upstreams`。没有 `/apps/<app-id>/` 前缀、也没有 `x-nas-service` 的普通 `/` 请求仍走默认 `web` 服务，不会自动进入某个 Marketplace 应用。
-
-云端 iframe、LAN Web 和 App 模式打开应用时，必须优先使用同源 `/apps/<app-id>/`。推荐做法：
-
-- App Store 返回应用的 service key 或 launch metadata。
-- Web 端和 App 端统一打开 `/apps/<app-id>/`。
-- iframe 使用 edge-proxy 同源 URL，而不是直接暴露宿主 `127.0.0.1:<port>`。
-- Service Worker 只用于可用环境下的 header 注入增强。
-
-不可改造的三方 Web 应用如果要求根路径运行，可以声明为 root-origin-required surface，由系统使用独立端口、独立 origin、重写代理或远程浏览器模式处理。不要把所有三方页面强行挂到 basePath 下。
-
-### 验证
-
-安装并启动后，应至少验证：
-
-```bash
-curl http://127.0.0.1/apps/agent.hermes-runtime/
-```
-
-预期返回应用网页的 `2xx` 响应。测试时也要确认：
-
-- `/var/lib/nas/edge-proxy.d/<app-id>.json` 存在且 JSON 合法。
-- 应用停止后该片段被删除。
-- `curl -H 'x-nas-service: agent.hermes-runtime' http://127.0.0.1/` 也能作为调试入口返回 `2xx`。
-- edge-proxy 不需要 Docker daemon 全局 mirror、宿主 Docker socket 或应用内部网络权限才能转发。
-
-## 系统能力 API
-
-安装成功后，NexusGen 会把应用能力注册到能力注册表。其他软件通过以下 API 调用能力。
-
-### 列出能力
-
-```http
-GET /api/capabilities
-```
-
-返回当前用户可发现、可通过用户 API 调用的能力。
-
-### 获取能力详情
-
-```http
-GET /api/capabilities/{capabilityId}
-```
-
-### 调用能力
-
-```http
-POST /api/capabilities/{capabilityId}/invoke
-Content-Type: application/json
-```
-
-同步调用：
-
-```json
-{
-  "mode": 1,
-  "arguments": {
-    "prompt": "A clean app icon for a photo tool"
-  }
-}
-```
-
-异步调用：
-
-```json
-{
-  "mode": 2,
-  "arguments": {
-    "prompt": "A clean app icon for a photo tool"
-  }
-}
-```
-
-`mode` 使用数字枚举：
-
-- `1`：同步执行。
-- `2`：异步入队。
-
-未传 `mode` 时，系统根据能力执行策略选择同步或异步。高耗时、高成本能力应该默认异步。
-
-### 查询 Job
-
-```http
-GET /api/capabilities/-/jobs
-GET /api/capabilities/-/jobs/{jobId}
-```
-
-Job 状态使用数字枚举：
-
-- `1`：queued
-- `2`：running
-- `3`：succeeded
-- `4`：failed
-- `5`：cancelled
-
-## 暴露策略
-
-应用开发者不能假设声明能力后就会被所有入口暴露。系统会基于权限、风险、调用方身份和运行状态裁剪能力。
-
-`agentCapabilityExtensions` 是生产者侧元数据，只能描述能力集合、domain 和是否需要
-技能注入；不能列出 `hermes-agent`、`local-agent` 这类具体消费者作为硬绑定目标。
-消费者 runtime 使用自己的 `runtimeToolAccess` 控制接入。
-
-消费者 runtime 的通用策略示例：
-
-```json
-{
-  "runtimeToolAccess": {
-    "schemaVersion": 1,
-    "defaultMode": 1,
-    "allowedIntents": ["image.generate", "image.edit"],
-    "allowedDomains": ["generation"],
-    "allowedToolNames": [],
-    "deniedToolNames": ["executeShellCommand"],
-    "deniedPermissions": ["file_delete", "shell_run", "system_admin"],
-    "maxRiskLevel": 3,
-    "requiresUserConfirmation": true
-  }
-}
-```
-
-`defaultMode` 使用数字枚举：
-
-- `1`：默认拒绝，只允许 `allowedIntents`、`allowedDomains` 或 `allowedToolNames` 命中的能力。
-- `2`：默认允许，再通过 denied 列表和风险等级裁剪。
-
-推荐暴露规则：
-
-- 只读查询能力可以进入 AI tools 和用户 API。
-- 写入文件、生成资产、创建任务类能力可以进入 AI tools 和用户 API，但需要明确权限。
-- 删除、覆盖、批量修改能力必须声明 `requiresConfirmation`。
-- `shell_run`、`system_admin`、宿主 Docker 操作不能默认进入 AI tools。
-- `app_internal` 能力不能由用户态 Agent 直接调用。
-- 公网请求能力必须声明 `network_request`。
-- 外部 MCP 代理必须声明 `external_mcp_call`。
-
-## 队列规范
-
-以下能力应设计为异步：
-
-- 生图、视频生成、转码、OCR 批处理。
-- 大文件下载、索引、压缩、批量导入。
-- 外部服务调用且耗时不可预测的能力。
-
-异步能力 endpoint 本身可以仍然是普通 HTTP endpoint，由 NexusGen job worker 调用。应用不需要自己实现全局队列，但应用内部可以实现 provider 级队列以保护资源。
-
-应用返回的结果应包含可持久化 artifact 引用。不要直接返回超大 base64 字符串。推荐返回已登记的 artifact URL、文件 ID 或导出草稿 ID。
-
-## 安全边界
-
-应用不得要求以下宿主访问：
-
-- 宿主 Docker socket。
-- 原始 NAS 数据盘全量挂载。
-- 原始 NAS service sockets。
-- 未经用户授权的文件路径。
-
-文件访问必须通过 NexusGen 授权、file-gateway、附件复制或系统提供的受控 artifact 保存流程完成。
-
-## 开发检查清单
-
-发布前检查：
-
-- `agentCapabilities` 中每个 `id` 和 `toolName` 稳定且不冲突。
-- `inputSchema` 覆盖所有必填参数。
-- `requiredPermissions` 最小化，没有多申请权限。
-- 高风险能力设置 `requiresConfirmation`。
-- 慢能力支持异步调用，结果可通过 job 查询。
-- endpoint 只接受声明 schema 内的参数，不依赖隐藏环境变量或隐式默认路径。
-- 错误响应使用稳定 code。
-- 不返回未脱敏的内部路径、密钥、token 或容器环境。
-- 安装、启动、停止、升级后能力仍可被注册表正确发现。
-
-## 最小实现示例
-
-应用内 HTTP handler 可以按以下契约处理：
-
-```ts
-app.post("/v1/tools/generate-image", async (req, res) => {
-  const body = req.body;
-  const args = body.arguments && typeof body.arguments === "object"
-    ? body.arguments
-    : {};
-  const prompt = String(args.prompt || "").trim();
-  if (!prompt) {
-    res.status(400).json({ error: { code: 1001, message: "prompt is required" } });
-    return;
-  }
-
-  const artifact = await generateImageDraft({ prompt });
-  res.json({
-    artifacts: [
-      {
-        mimeType: artifact.mimeType,
-        url: artifact.url
-      }
-    ]
-  });
-});
-```
-
-这个 endpoint 只表达应用能力本身；鉴权、能力发现、用户权限、AI tools 暴露、异步 job 和审计由 NexusGen 负责。
+> 注：旧文档中的 `file_read`/`file_write` 等使用下划线格式，已在代码中统一为蛇形命名。

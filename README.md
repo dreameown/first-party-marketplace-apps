@@ -8,66 +8,122 @@ skill injection or broad host mounts.
 
 ## Layout
 
-- `apps/hermes-agent-runtime`: Hermes agent runtime engine package.
-- `apps/sensenova-u1-runtime`: SenseNova-U1 local image generation runtime package.
-- `apps/jackett-runtime`: Jackett BT search capability package.
-- `docs/CAPABILITY_APP_DEVELOPMENT.md`: capability manifest, endpoint, API, queue, and exposure protocol for app developers.
-- `docs/CAPABILITY_SYSTEM_ARCHITECTURE.md`: capability core, tool provider, agent catalog, runtime access, and marketplace boundaries.
-- `docs/APP_ENVIRONMENT_CONTRACT.md`: local simulator, device staging, and release production environment contract.
+| Directory | Purpose |
+|-----------|---------|
+| `apps/hermes-agent-runtime/` | Hermes agent runtime engine package |
+| `apps/sensenova-u1-runtime/` | SenseNova-U1 local image generation runtime package |
+| `apps/jackett-runtime/` | Jackett BT search capability package |
+| `docs/` | Complete documentation for app developers |
+| `scripts/` | Build scripts |
+
+## Documentation
+
+### Core Documents
+
+| Document | Description |
+|----------|-------------|
+| [CAPABILITY_APP_DEVELOPMENT.md](docs/CAPABILITY_APP_DEVELOPMENT.md) | **Main guide** for capability manifest, endpoint, API, queue, and exposure protocol |
+| [CAPABILITY_SYSTEM_ARCHITECTURE.md](docs/CAPABILITY_SYSTEM_ARCHITECTURE.md) | Capability core, tool provider, agent catalog, runtime access, and marketplace boundaries |
+| [APP_ENVIRONMENT_CONTRACT.md](docs/APP_ENVIRONMENT_CONTRACT.md) | Local simulator, device staging, and release production environment contract |
+
+### Operational Documents
+
+| Document | Description |
+|----------|-------------|
+| [APP_CAPABILITY_TESTING.md](docs/APP_CAPABILITY_TESTING.md) | Testing procedures including widget save/load to target machine directory |
+| [APP_PACKAGING_GUIDE.md](docs/APP_PACKAGING_GUIDE.md) | Build modes (tar.gz, Docker, hybrid), packaging flow, and Center App Store integration |
+| [APP_OPERATION_SPEC.md](docs/APP_OPERATION_SPEC.md) | Operations standard including capability loading, runtime management, and monitoring |
+
+## Quick Start
+
+```bash
+# Build an app
+./scripts/build-app.sh hermes-agent-runtime
+./scripts/build-app.sh jackett-runtime
+./scripts/build-app.sh sensenova-u1-runtime
+
+# Artifacts are written to apps/*/dist/
+```
+
+## App Types
+
+### Hermes Agent Runtime
+
+Hermes is a **runtime engine product**, not a tool bundle:
+
+- Routes complete agent runs, not wrapped as a tool
+- Container limited to its own workspace
+- Reaches NAS file/AI services only through internal HTTP proxies
+- Must not receive host Docker socket, broad host filesystem mounts, or raw NAS service sockets
+- Artifacts staged in workspace, saved only after explicit user action
+
+### Jackett Runtime
+
+Jackett is a **standalone download capability package** (`net.jackett`):
+
+- BT search exposed only through `jackett-search` / `torrent.search`
+- NexusGen download gateway delegates search to Capability Core
+- qBittorrent and aria2 remain in `download-gateway`
+- Runtime config, compose layout, and adapter settings are JSON files only
+
+### SenseNova-U1 Runtime
+
+SenseNova-U1 is a **local image generation capability package**:
+
+- Runtime images, model requirements, skills, installer scripts, and app-store manifest must live with the app package
+- Center App Store consumes app manifest through generic store-app seed script
+- Must not keep one-off SenseNova seed scripts
 
 ## Capability Model
 
 First-party apps use explicit capability declarations:
 
-- `agentCapabilities`: app tools exposed through NexusGen's capability registry.
-- `agentCapabilityExtensions`: producer-side capability metadata such as exposed
-  domains and capability ids. It must not hard-bind a producer app to a concrete
-  runtime engine.
-- `runtimeToolAccess`: consumer-side runtime policy. Runtime engines such as
-  Hermes declare allowed domains, denied tools, denied permissions, and risk
-  limits; NexusGen dynamically matches this policy against the current capability
-  registry.
-- `agentRuntime`: runtime engine metadata for full agent runtimes such as Hermes.
+- `agentCapabilities`: App tools exposed through NexusGen's capability registry
+- `agentCapabilityExtensions`: Producer-side capability metadata (exposed domains, capability ids)
+- `runtimeToolAccess`: Consumer-side runtime policy (allowed domains, denied tools, risk limits)
+- `agentRuntime`: Runtime engine metadata for full agent runtimes
 
-For app development requirements and the public capability API contract, read
-[`docs/CAPABILITY_APP_DEVELOPMENT.md`](docs/CAPABILITY_APP_DEVELOPMENT.md).
-For the capability system boundary, read
-[`docs/CAPABILITY_SYSTEM_ARCHITECTURE.md`](docs/CAPABILITY_SYSTEM_ARCHITECTURE.md).
-For local simulation and release environment rules, read
-[`docs/APP_ENVIRONMENT_CONTRACT.md`](docs/APP_ENVIRONMENT_CONTRACT.md).
+## Widget (控件) Save/Load
 
-Hermes-specific rules:
-
-- Hermes is a runtime engine product, not a tool bundle.
-- Hermes may read user data only through a NexusGen-mediated scoped data broker
-  or through attachments copied into its workspace for a specific run.
-- Hermes must not receive the host Docker socket, broad host filesystem mounts,
-  or raw NAS service sockets.
-- Hermes artifacts are staged in its workspace and should become user files only
-  after an explicit save/export action.
-
-Jackett-specific rules:
-
-- Jackett is a standalone download search capability package (`net.jackett`).
-- BT search is exposed only through `jackett-search` / `torrent.search`; NexusGen download gateway delegates search to Capability Core.
-- qBittorrent and aria2 remain in `download-gateway`; Jackett is not bundled there.
-- Runtime config, compose layout, and adapter settings are JSON files only.
-
-SenseNova-specific rules:
-
-- SenseNova-U1 is a local image generation capability package, not a core data
-  service module.
-- Runtime images, model requirements, skills, installer scripts, and app-store
-  manifest must live with the app package under `apps/sensenova-u1-runtime`.
-- Center App Store consumes the app manifest through the generic store-app seed
-  script; it must not keep one-off SenseNova seed scripts.
-
-## Build
+Widgets can be saved to the target machine directory and automatically loaded:
 
 ```bash
-./scripts/build-app.sh hermes-agent-runtime
-./scripts/build-app.sh sensenova-u1-runtime
-./scripts/build-app.sh jackett-runtime
+# Save widget to target directory
+sudo mkdir -p /opt/nas-stack/apps/{app-id}/widgets
+sudo tee /opt/nas-stack/apps/{app-id}/widgets/my-widget.json > /dev/null << 'EOF'
+{
+  "id": "my-widget-001",
+  "name": "我的控件",
+  "type": "capability-card",
+  "capabilityId": "jackett-search"
+}
+EOF
+
+# Refresh widgets
+curl -X POST -H "Authorization: Bearer ${TOKEN}" \
+  "http://localhost:39080/api/apps/{app-id}/widgets/refresh"
 ```
 
-Artifacts are written under each app's `dist/` directory.
+See [APP_CAPABILITY_TESTING.md](docs/APP_CAPABILITY_TESTING.md#六控件widget-保存与加载规范) and [APP_OPERATION_SPEC.md](docs/APP_OPERATION_SPEC.md#四控件保存与加载规范) for detailed specifications.
+
+## Packaging Modes
+
+| Mode | Use Case | Format |
+|------|----------|--------|
+| tar.gz | Script/config apps | Single archive with SHA256 |
+| Docker | Runtime environments | Docker image + compose |
+| Hybrid | Docker + extra config | Docker + config archive |
+
+See [APP_PACKAGING_GUIDE.md](docs/APP_PACKAGING_GUIDE.md#二打包模式) for details.
+
+## Build Commands
+
+```bash
+# Build all first-party apps
+for app in hermes-agent-runtime jackett-runtime sensenova-u1-runtime; do
+  ./scripts/build-app.sh "$app"
+done
+
+# Check built packages
+ls -la apps/*/dist/
+```
