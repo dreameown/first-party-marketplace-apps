@@ -9,7 +9,7 @@
 | 环境 | 用途 | 数据来源 | 允许访问 |
 | --- | --- | --- | --- |
 | local simulator | 开发者本机开发和自动化测试 | fixture、临时 artifact、模拟用户上下文 | 只访问本地模拟 broker |
-| device staging | NAS 设备安装前/安装后联调 | NexusGen staging API、真实权限、真实队列 | 只访问 NexusGen mediated API |
+| device staging | NAS 设备安装前/安装后联调 | NexusGen staging API、真实权限、真实队列 | 只访问 mediated API |
 | release production | 应用市场正式发布 | NexusGen production API、真实用户授权 | 只访问 manifest 声明的受控能力 |
 
 同一个应用不能为三种环境维护三套不同业务逻辑。环境差异只能在 broker adapter 和配置文件中体现。
@@ -35,6 +35,10 @@
 ## 本地开发配置
 
 本地开发配置建议放在应用目录下的 `dev/local-app-broker.json`。该文件不进入发布包，发布包只能包含 manifest、runtime、installer、静态资源和测试过的默认配置模板。
+通用单机模拟器见 [LOCAL_APP_SIMULATOR.md](./LOCAL_APP_SIMULATOR.md)。调用接入方案见
+[CALL_INTEGRATION_GUIDE.md](./CALL_INTEGRATION_GUIDE.md)。当前支持能力契约见
+[SUPPORTED_CAPABILITY_CONTRACT.md](./SUPPORTED_CAPABILITY_CONTRACT.md)。模型调用路径和
+Agent runtime 到 AI Gateway 的配置归属见 [AI_MODEL_CALL_PATH.md](./AI_MODEL_CALL_PATH.md)。
 
 示例：
 

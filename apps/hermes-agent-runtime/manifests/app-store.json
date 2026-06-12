@@ -26,7 +26,7 @@
     "appRoot": "/opt/nas-stack/apps/hermes-agent-runtime",
     "installScript": "scripts/install-app.sh",
     "continueScript": "scripts/continue-install.sh",
-    "startScript": "scripts/continue-install.sh",
+    "startScript": "scripts/start-runtime.sh",
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
@@ -69,6 +69,28 @@
       }
     ]
   },
+  "artifacts": [
+    {
+      "id": "installer-package",
+      "type": "installer_package",
+      "componentId": "agent.hermes-runtime",
+      "platform": "linux",
+      "url": "https://installer.nexusgen.net/hermes-agent-runtime/hermes-agent-runtime_20260609.2.tar.gz",
+      "sha256": "f4b8fe6f81beb08a4ec427fabfe606cd3356c124c84e6ef7644d06e576db2a83",
+      "required": true,
+      "metadata": {
+        "version": "20260609.2",
+        "archiveType": 1
+      }
+    },
+    {
+      "id": "hermes-runtime-image",
+      "type": "docker_image_registry",
+      "componentId": "agent.hermes-runtime",
+      "dockerImage": "nousresearch/hermes-agent:latest",
+      "required": true
+    }
+  ],
   "skills": [
     {
       "id": "hermes-official-skill-library",

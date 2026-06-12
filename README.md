@@ -25,6 +25,7 @@ skill injection or broad host mounts.
 | [CAPABILITY_APP_DEVELOPMENT.md](docs/CAPABILITY_APP_DEVELOPMENT.md) | **Main guide** for capability manifest, endpoint, API, queue, and exposure protocol |
 | [CAPABILITY_SYSTEM_ARCHITECTURE.md](docs/CAPABILITY_SYSTEM_ARCHITECTURE.md) | Capability core, tool provider, agent catalog, runtime access, and marketplace boundaries |
 | [APP_ENVIRONMENT_CONTRACT.md](docs/APP_ENVIRONMENT_CONTRACT.md) | Local simulator, device staging, and release production environment contract |
+| [SUPPORTED_CAPABILITY_CONTRACT.md](docs/SUPPORTED_CAPABILITY_CONTRACT.md) | Supported domains, intents, tool-name reservation, manifest requirements, and compatibility checklist |
 
 ### Operational Documents
 
@@ -63,16 +64,29 @@ Jackett is a **standalone download capability package** (`net.jackett`):
 
 - BT search exposed only through `jackett-search` / `torrent.search`
 - NexusGen download gateway delegates search to Capability Core
-- qBittorrent and aria2 remain in `download-gateway`
+- Transmission and aria2 remain in `download-gateway`
 - Runtime config, compose layout, and adapter settings are JSON files only
+- App delivery is declared through `artifacts`: installer package, registry image, and per-platform Docker image archives
 
 ### SenseNova-U1 Runtime
 
 SenseNova-U1 is a **local image generation capability package**:
 
 - Runtime images, model requirements, skills, installer scripts, and app-store manifest must live with the app package
+- Runtime image tar files and model archives are delivery artifacts, not hardcoded Docker registry assumptions
 - Center App Store consumes app manifest through generic store-app seed script
 - Must not keep one-off SenseNova seed scripts
+
+## Artifact Delivery Model
+
+First-party apps declare installable payloads through `artifacts` in `manifests/app-store.json`.
+
+- `installer_package`: signed app tar/tar.zst downloaded from Center/CDN
+- `docker_image_registry`: registry image reference for online installs
+- `docker_image_archive`: per-platform Docker image tar for offline or China-mainland installs
+- `binary_archive` / `model_archive` / `compose_bundle`: non-Docker payloads used by richer runtimes
+
+`dockerImage` remains a compatibility/display field only. New installers should select artifacts by type and platform instead of assuming Docker Hub availability.
 
 ## Capability Model
 

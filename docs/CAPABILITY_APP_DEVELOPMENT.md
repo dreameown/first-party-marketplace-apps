@@ -229,7 +229,7 @@ type ToolDomain =
 | 工具 ID | 用途 | 操作类型 | 成本 | 延迟 | 副作用 |
 |---------|------|----------|------|------|--------|
 | `searchDownloads` | BT 资源搜索 | Query | Low | Normal | None |
-| `createDownloadJob` | 创建下载任务（BT/qBittorrent 或 HTTP/aria2） | Create | Medium | Normal | Write |
+| `createDownloadJob` | 创建下载任务（BT/Transmission 或 HTTP/aria2） | Create | Medium | Normal | Write |
 | `commitDownloadJob` | 提交下载任务（安全扫描后落盘） | Update | Low | Normal | Write |
 | `listDownloadJobs` | 列出下载任务 | Query | Low | Fast | None |
 | `pauseDownloadJob` | 暂停下载任务 | Update | Low | Fast | Write |
@@ -898,6 +898,50 @@ Content-Type: application/json
 - `4`：失败
 - `5`：运行中
 
+### 11.4 应用能力可用性探针
+
+应用市场下载组件如果向 Agent/Hermes 暴露能力，必须为依赖外部配置、索引器、账号、模型、设备或后台资源的能力声明 `availabilityProbe`。主体只识别统一结构，不识别应用私有文案。
+
+```json
+{
+  "agentCapabilities": [
+    {
+      "id": "example-search",
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/status"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/example/runtime.sock",
+        "timeoutMs": 5000,
+        "cacheTtlMs": 30000
+      }
+    }
+  ]
+}
+```
+
+探针端点必须支持 `GET`，返回 numeric enum：
+
+```json
+{
+  "runtimeStatus": 1,
+  "capabilityStatus": 1,
+  "reasonCode": 0,
+  "configuredResourceCount": 1,
+  "totalResourceCount": 3
+}
+```
+
+`runtimeStatus`：`0`=Unknown，`1`=Ready，`2`=Starting，`3`=Error。
+
+`capabilityStatus`：`0`=Unknown，`1`=Available，`2`=NotConfigured，`3`=Unavailable。
+
+`reasonCode`：`0`=None，`1`=RuntimeUnavailable，`2`=EndpointUnreachable，`3`=AuthInvalid，`4`=NoConfiguredResources，`5`=DependencyMissing，`6`=HealthCheckFailed。
+
+能力处于 `Available` 前不会进入模型工具集合；诊断类 status 工具不应声明自己的 `availabilityProbe`，否则会在未配置时隐藏诊断入口。
+
 ---
 
 ## 十二、开发检查清单
@@ -911,6 +955,7 @@ Content-Type: application/json
 - [ ] 慢能力支持异步调用，结果可通过 job 查询
 - [ ] endpoint 只接受声明 schema 内的参数，不依赖隐藏环境变量
 - [ ] 错误响应使用稳定 numeric code，不依赖自然语言错误文本
+- [ ] 依赖外部配置或资源的能力声明 `availabilityProbe`，并返回统一 numeric enum 状态
 - [ ] 不返回未脱敏的内部路径、密钥、token 或容器环境
 - [ ] 安装、启动、停止、升级后能力仍可被注册表正确发现
 - [ ] `app-store.json` 中 `domain` 使用系统定义的标准值，不使用应用名

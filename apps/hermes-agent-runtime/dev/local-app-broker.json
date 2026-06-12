@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "mode": 1,
+  "appId": "agent.hermes-runtime",
+  "runtimeInstallId": "agent.hermes-runtime",
+  "manifestPath": "../manifests/app-store.json",
+  "user": {
+    "userId": "dev-user",
+    "role": 1,
+    "permissions": [
+      "file_read",
+      "file_write",
+      "app_tool_call"
+    ]
+  },
+  "broker": {
+    "host": "127.0.0.1",
+    "port": 39080,
+    "token": "dev-only-token"
+  },
+  "fixtures": {
+    "fileRoot": "./fixtures/files",
+    "artifactRoot": "./artifacts",
+    "workspaceRoot": "./workspace",
+    "maxArtifactBytes": 33554432,
+    "files": {
+      "hermes-dev-document-1": {
+        "path": "sample.txt",
+        "name": "sample.txt",
+        "mimeType": "text/plain"
+      }
+    }
+  },
+  "capabilities": {
+    "vendor.hermesDev.lookup": {
+      "name": "Hermes Dev Lookup",
+      "domain": "library",
+      "description": "Fixture-backed lookup capability for Hermes local development.",
+      "providerKind": 1,
+      "executionMode": 1,
+      "availability": 1,
+      "riskLevel": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "fixtureResult": {
+        "summary": "Hermes dev profile returned one fixture item.",
+        "items": [
+          {
+            "id": "hermes-dev-document-1",
+            "name": "sample.txt",
+            "mimeType": "text/plain"
+          }
+        ]
+      }
+    },
+    "vendor.hermesDev.renderDraft": {
+      "name": "Hermes Dev Render Draft",
+      "domain": "document",
+      "description": "Fixture response for Hermes draft-generation development.",
+      "providerKind": 1,
+      "executionMode": 1,
+      "availability": 1,
+      "riskLevel": 2,
+      "fixtureResult": {
+        "summary": "Hermes dev draft provider is available.",
+        "draftFile": {
+          "previewUrl": "/api/generated-artifacts/local-preview",
+          "downloadUrl": "/api/generated-artifacts/local-download",
+          "saveUrl": "/api/generated-artifacts/local-save"
+        }
+      }
+    },
+    "vendor.hermesDev.imageGenerate": {
+      "name": "Hermes Dev Image Generate",
+      "domain": "generation",
+      "capabilityIntent": "image.generate",
+      "description": "Fixture image-generation capability for Hermes runtime access development.",
+      "providerKind": 1,
+      "executionMode": 2,
+      "availability": 1,
+      "riskLevel": 4,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "fixtureResult": {
+        "summary": "Hermes dev image generation accepted the request.",
+        "generatedArtifacts": {
+          "items": []
+        }
+      }
+    }
+  }
+}

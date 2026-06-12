@@ -51,6 +51,69 @@
       }
     }
   },
+  "artifacts": [
+    {
+      "id": "installer-package",
+      "type": "installer_package",
+      "componentId": "ai.sensenova-u1",
+      "platform": "linux",
+      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.3.tar.gz",
+      "sha256": "f1015ec0b320e5027d92e41948b9334f10f545e6faef2899f7bed9581f6fc127",
+      "required": true,
+      "metadata": {
+        "version": "202606.3",
+        "archiveType": 1
+      }
+    },
+    {
+      "id": "rocm-base-image",
+      "type": "docker_image_registry",
+      "componentId": "ai.sensenova-u1",
+      "dockerImage": "nas-ai-rocm-base:rocm-6.3",
+      "required": true
+    },
+    {
+      "id": "torch-rocm-image",
+      "type": "docker_image_registry",
+      "componentId": "ai.sensenova-u1",
+      "dockerImage": "nas-ai-torch-rocm:torch-rocm6.3",
+      "required": true
+    },
+    {
+      "id": "runtime-image",
+      "type": "docker_image_registry",
+      "componentId": "ai.sensenova-u1",
+      "dockerImage": "nas-ai-sensenova-u1-runtime:202606",
+      "required": true
+    },
+    {
+      "id": "rocm-base-image-archive",
+      "type": "docker_image_archive",
+      "componentId": "ai.sensenova-u1",
+      "platform": "linux/amd64",
+      "dockerImage": "nas-ai-rocm-base:rocm-6.3",
+      "archivePath": "images/nas-ai-rocm-base_rocm-6.3.tar",
+      "required": false
+    },
+    {
+      "id": "torch-rocm-image-archive",
+      "type": "docker_image_archive",
+      "componentId": "ai.sensenova-u1",
+      "platform": "linux/amd64",
+      "dockerImage": "nas-ai-torch-rocm:torch-rocm6.3",
+      "archivePath": "images/nas-ai-torch-rocm_torch-rocm6.3.tar",
+      "required": false
+    },
+    {
+      "id": "runtime-image-archive",
+      "type": "docker_image_archive",
+      "componentId": "ai.sensenova-u1",
+      "platform": "linux/amd64",
+      "dockerImage": "nas-ai-sensenova-u1-runtime:202606",
+      "archivePath": "images/nas-ai-sensenova-u1-runtime_202606.tar",
+      "required": false
+    }
+  ],
   "runtimeImagesManifest": "images/runtime-images.json",
   "modelRequirementsManifest": "manifests/model-requirements.json",
   "agentCapabilityExtensions": {

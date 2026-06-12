@@ -18,7 +18,13 @@
   "lifecyclePolicy": 1,
   "installMode": 2,
   "sortOrder": 30,
-  "tags": ["download", "bt", "torrent", "jackett", "search"],
+  "tags": [
+    "download",
+    "bt",
+    "torrent",
+    "jackett",
+    "search"
+  ],
   "webPort": 9117,
   "component": {
     "id": "net.jackett",
@@ -28,24 +34,75 @@
     "installerRoot": "/opt/nas-stack/app-installers/jackett-runtime",
     "appRoot": "/opt/nas-stack/apps/jackett-runtime",
     "installScript": "scripts/install-app.sh",
+    "startScript": "scripts/start-runtime.sh",
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
+    "stopScript": "scripts/stop-runtime.sh",
+    "installerPackageUrl": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.1.tar.gz",
+    "installerPackageSha256": "e5a0db8c16bf86578c918275a137bed0490d393f398b35f01f81cca5d8956770",
     "installerPackageVersion": "202606.1",
     "installerPackageArchiveType": 1,
     "idleStopSeconds": 900
   },
+  "artifacts": [
+    {
+      "id": "installer-package",
+      "type": "installer_package",
+      "componentId": "net.jackett",
+      "platform": "linux",
+      "url": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.1.tar.gz",
+      "sha256": "e5a0db8c16bf86578c918275a137bed0490d393f398b35f01f81cca5d8956770",
+      "required": true,
+      "metadata": {
+        "version": "202606.1",
+        "archiveType": 1
+      }
+    },
+    {
+      "id": "adapter-image",
+      "type": "docker_image_registry",
+      "componentId": "net.jackett",
+      "dockerImage": "nas-jackett-adapter:202606.1",
+      "required": true
+    },
+    {
+      "id": "jackett-image",
+      "type": "docker_image_registry",
+      "componentId": "net.jackett",
+      "dockerImage": "lscr.io/linuxserver/jackett:latest",
+      "required": true
+    },
+    {
+      "id": "jackett-image-archive-linux-amd64",
+      "type": "docker_image_archive",
+      "componentId": "net.jackett",
+      "platform": "linux/amd64",
+      "dockerImage": "lscr.io/linuxserver/jackett:latest",
+      "url": "https://installer.nexusgen.net/jackett-runtime/images/jackett/linux-amd64.tar",
+      "archivePath": "downloads/images/jackett/linux-amd64.tar",
+      "sha256": "982a7600835dbaf643f3b04007413c280e306e589315cd23de3dbe65fbf2c6f8",
+      "required": true
+    }
+  ],
   "agentCapabilityExtensions": {
     "schemaVersion": 1,
     "mode": 1,
     "skillInjection": false,
-    "domains": ["download"],
-    "capabilityIds": ["jackett-search", "jackett-status"]
+    "domains": [
+      "download"
+    ],
+    "capabilityIds": [
+      "jackett-search",
+      "jackett-status"
+    ]
   },
   "bubbleTemplates": [
     {
       "id": "bt-search.results.v1",
       "version": 1,
-      "capabilityIds": ["jackett-search"],
+      "capabilityIds": [
+        "jackett-search"
+      ],
       "surface": "chat.tool_result",
       "manifestPath": "bubble-templates/bt-search.results.v1.json"
     }
@@ -60,20 +117,50 @@
       "capabilityIntent": "torrent.search",
       "version": "1.0.0",
       "enabled": true,
-      "tags": ["bt", "torrent", "magnet", "jackett", "search"],
+      "tags": [
+        "bt",
+        "torrent",
+        "magnet",
+        "jackett",
+        "search"
+      ],
       "catalog": {
         "operationKind": 1,
         "costClass": 2,
         "latencyClass": 2,
         "sideEffectLevel": 5,
-        "tags": ["bt", "torrent", "magnet", "种子", "磁力", "jackett"],
-        "examples": ["搜一下 ubuntu 22.04 的 BT", "查找这个磁力链接的资源"],
-        "negativeExamples": ["下载进度", "删除文件", "转码视频"],
+        "tags": [
+          "bt",
+          "torrent",
+          "magnet",
+          "种子",
+          "磁力",
+          "jackett"
+        ],
+        "examples": [
+          "搜一下 ubuntu 22.04 的 BT",
+          "查找这个磁力链接的资源"
+        ],
+        "negativeExamples": [
+          "下载进度",
+          "删除文件",
+          "转码视频"
+        ],
         "discoveryPolicy": "keyword_gate"
       },
       "presentation": {
         "bubbleTemplateId": "bt-search.results.v1",
         "pillSummary": "找到 {{total}} 条 BT 资源"
+      },
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/status"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/jackett/runtime.sock",
+        "timeoutMs": 5000,
+        "cacheTtlMs": 30000
       },
       "tool": {
         "toolName": "jackettSearch",
@@ -87,20 +174,35 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "query": { "type": "string" },
-            "limit": { "type": "integer" },
-            "indexer": { "type": "string" }
+            "query": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "indexer": {
+              "type": "string"
+            }
           },
-          "required": ["query"]
+          "required": [
+            "query"
+          ]
         },
         "resultSchema": {
           "type": "object",
           "properties": {
-            "bubble": { "type": "object" },
-            "modelSummary": { "type": "string" }
+            "bubble": {
+              "type": "object"
+            },
+            "modelSummary": {
+              "type": "string"
+            }
           }
         },
-        "requiredPermissions": ["app_tool_call", "network_request"],
+        "requiredPermissions": [
+          "app_tool_call",
+          "network_request"
+        ],
         "timeoutMs": 30000,
         "requiresConfirmation": false,
         "authPolicy": "nexusgen_user"
@@ -115,13 +217,19 @@
       "capabilityIntent": "torrent.runtime.status",
       "version": "1.0.0",
       "enabled": true,
-      "tags": ["jackett", "status"],
+      "tags": [
+        "jackett",
+        "status"
+      ],
       "catalog": {
         "operationKind": 1,
         "costClass": 1,
         "latencyClass": 1,
         "sideEffectLevel": 1,
-        "tags": ["jackett", "status"]
+        "tags": [
+          "jackett",
+          "status"
+        ]
       },
       "tool": {
         "toolName": "jackettStatus",
@@ -136,8 +244,12 @@
           "type": "object",
           "properties": {}
         },
-        "resultSchema": { "type": "object" },
-        "requiredPermissions": ["app_tool_call"],
+        "resultSchema": {
+          "type": "object"
+        },
+        "requiredPermissions": [
+          "app_tool_call"
+        ],
         "timeoutMs": 5000,
         "requiresConfirmation": false,
         "authPolicy": "nexusgen_user"

@@ -12,8 +12,8 @@ import (
 )
 
 type Server struct {
-	cfg     Config
-	search  *search.Service
+	cfg    Config
+	search *search.Service
 }
 
 func NewServer(cfg Config, searchService *search.Service) *Server {
@@ -60,11 +60,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"service": s.cfg.ServiceName,
-		"indexer": s.cfg.IndexerID,
-		"limit":   s.cfg.SearchLimit,
-	})
+	status := s.search.Status(r.Context())
+	status.Service = s.cfg.ServiceName
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {

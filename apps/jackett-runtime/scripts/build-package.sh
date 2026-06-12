@@ -3,6 +3,30 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MANIFEST="${ROOT}/manifests/app-store.json"
+INSTALLER_PACKAGE_URL=""
+
+usage() {
+  cat <<USAGE
+usage: $0 [--installer-package-url <https-url>]
+
+Options:
+  --installer-package-url <https-url>  URL clients will use to download this package.
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --installer-package-url)
+      INSTALLER_PACKAGE_URL="${2:-}"; shift 2 ;;
+    -h|--help)
+      usage; exit 0 ;;
+    *)
+      echo "[jackett-runtime] unknown arg: $1" >&2
+      usage
+      exit 2
+      ;;
+  esac
+done
 
 VERSION="$(python3 - "${MANIFEST}" <<'PY'
 import json
@@ -12,18 +36,128 @@ with open(sys.argv[1], "r", encoding="utf-8") as handle:
 PY
 )"
 
+python3 - "${ROOT}/config/install.defaults.json" "${ROOT}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+defaults_path = Path(sys.argv[1])
+root = Path(sys.argv[2])
+with defaults_path.open("r", encoding="utf-8") as handle:
+    defaults = json.load(handle)
+
+for item in defaults.get("runtime_image_archives") or []:
+    image = str(item.get("image") or "").strip()
+    platforms = item.get("platforms") or []
+    if not image:
+        raise SystemExit("runtime image archive image is required")
+    if not platforms:
+        raise SystemExit(f"runtime image archive platforms are required for {image}")
+    for platform in platforms:
+        os_name = str(platform.get("os") or "").strip()
+        arch = str(platform.get("arch") or "").strip()
+        archive = Path(str(platform.get("archive") or "").strip())
+        if not os_name or not arch or not archive:
+            raise SystemExit(f"runtime image archive platform is incomplete for {image}")
+        archive_path = archive if archive.is_absolute() else root / archive
+        if not archive_path.is_file():
+            raise SystemExit(f"runtime image archive is missing for {image} {os_name}/{arch}: {archive_path}")
+PY
+
 DIST_DIR="${ROOT}/dist"
 PACKAGE_NAME="jackett-runtime_${VERSION}.tar.gz"
+PACKAGED_MANIFEST="${DIST_DIR}/app-store.packaged.json"
+STAGING_DIR="${DIST_DIR}/package-staging"
 mkdir -p "${DIST_DIR}"
-rm -f "${DIST_DIR}/${PACKAGE_NAME}" "${DIST_DIR}/${PACKAGE_NAME}.sha256"
+rm -rf "${STAGING_DIR}"
+rm -f "${DIST_DIR}/${PACKAGE_NAME}" "${DIST_DIR}/${PACKAGE_NAME}.sha256" "${PACKAGED_MANIFEST}"
+mkdir -p "${STAGING_DIR}"
 
 COPYFILE_DISABLE=1 tar \
   --exclude="./dist" \
   --exclude="./.DS_Store" \
   --exclude="._*" \
   -C "${ROOT}" \
+  -cf - \
+  . | tar -C "${STAGING_DIR}" -xf -
+
+python3 - "${STAGING_DIR}/manifests/app-store.json" <<'PY'
+import json
+import sys
+
+manifest_path = sys.argv[1]
+with open(manifest_path, "r", encoding="utf-8") as handle:
+    manifest = json.load(handle)
+
+component = dict(manifest.get("component") or {})
+if "installerPackageSha256" in component:
+    component["installerPackageSha256"] = ""
+manifest["component"] = component
+
+artifacts = []
+for artifact in manifest.get("artifacts") or []:
+    item = dict(artifact)
+    if item.get("type") == "installer_package":
+        item["sha256"] = ""
+    artifacts.append(item)
+manifest["artifacts"] = artifacts
+
+with open(manifest_path, "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=2, ensure_ascii=False)
+    handle.write("\n")
+PY
+
+mkdir -p "${STAGING_DIR}/bin"
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
+  -trimpath -ldflags="-s -w" \
+  -o "${STAGING_DIR}/bin/jackett-adapter-linux-amd64" \
+  "${ROOT}/cmd/runtime"
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build \
+  -trimpath -ldflags="-s -w" \
+  -o "${STAGING_DIR}/bin/jackett-adapter-linux-arm64" \
+  "${ROOT}/cmd/runtime"
+
+COPYFILE_DISABLE=1 tar \
+  --exclude="./.DS_Store" \
+  --exclude="._*" \
+  -C "${STAGING_DIR}" \
   -czf "${DIST_DIR}/${PACKAGE_NAME}" \
   .
 
 sha256sum "${DIST_DIR}/${PACKAGE_NAME}" >"${DIST_DIR}/${PACKAGE_NAME}.sha256"
+SHA256="$(awk '{print $1}' "${DIST_DIR}/${PACKAGE_NAME}.sha256")"
+
+python3 - "${MANIFEST}" "${PACKAGED_MANIFEST}" "${INSTALLER_PACKAGE_URL}" "${SHA256}" <<'PY'
+import json
+import sys
+
+manifest_path, output_path, package_url, sha256 = sys.argv[1:5]
+with open(manifest_path, "r", encoding="utf-8") as handle:
+    manifest = json.load(handle)
+
+component = dict(manifest.get("component") or {})
+component["installerPackageSha256"] = sha256
+component["installerPackageArchiveType"] = int(component.get("installerPackageArchiveType") or 1)
+if package_url:
+    if not (package_url.startswith("https://") or package_url.startswith("http://")):
+        raise SystemExit("installer package url must be http or https")
+    component["installerPackageUrl"] = package_url
+manifest["component"] = component
+
+artifacts = []
+for artifact in manifest.get("artifacts") or []:
+    item = dict(artifact)
+    if item.get("type") == "installer_package":
+        item["sha256"] = sha256
+        if package_url:
+            item["url"] = package_url
+    artifacts.append(item)
+manifest["artifacts"] = artifacts
+
+with open(output_path, "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=2, ensure_ascii=False)
+    handle.write("\n")
+PY
+
 echo "${DIST_DIR}/${PACKAGE_NAME}"
+echo "${PACKAGED_MANIFEST}"

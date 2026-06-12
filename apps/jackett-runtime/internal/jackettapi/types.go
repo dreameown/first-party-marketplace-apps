@@ -1,7 +1,19 @@
 package jackettapi
 
 type SearchResponse struct {
-	Results []Result `json:"Results"`
+	Results  []Result        `json:"Results"`
+	Indexers []SearchIndexer `json:"Indexers"`
+}
+
+type Indexer struct {
+	ID         string `json:"id"`
+	Configured bool   `json:"configured"`
+}
+
+type SearchIndexer struct {
+	ID     string `json:"ID"`
+	Name   string `json:"Name"`
+	Status int    `json:"Status"`
 }
 
 type Result struct {

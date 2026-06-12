@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "mode": 1,
+  "appId": "runtime.example",
+  "runtimeInstallId": "runtime.example",
+  "user": {
+    "userId": "dev-user",
+    "role": 1,
+    "permissions": [
+      "file_read",
+      "file_write",
+      "app_tool_call"
+    ]
+  },
+  "broker": {
+    "host": "127.0.0.1",
+    "port": 39080,
+    "token": "dev-only-token"
+  },
+  "fixtures": {
+    "fileRoot": "./fixtures/files",
+    "artifactRoot": "./artifacts",
+    "workspaceRoot": "./workspace",
+    "maxArtifactBytes": 33554432,
+    "files": {
+      "fixture-document-1": {
+        "path": "readme.txt",
+        "name": "readme.txt",
+        "mimeType": "text/plain"
+      }
+    }
+  },
+  "capabilities": {
+    "example.lookup": {
+      "name": "Example Lookup",
+      "domain": "example",
+      "description": "Fixture-backed lookup capability for local runtime development.",
+      "providerKind": 1,
+      "executionMode": 1,
+      "availability": 1,
+      "riskLevel": 1,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "fixtureResult": {
+        "summary": "Local simulator returned one fixture item.",
+        "items": [
+          {
+            "id": "fixture-document-1",
+            "name": "readme.txt",
+            "mimeType": "text/plain"
+          }
+        ]
+      }
+    },
+    "example.renderDraft": {
+      "name": "Example Render Draft",
+      "domain": "example",
+      "description": "Fixture response for draft generation flows.",
+      "providerKind": 1,
+      "executionMode": 1,
+      "availability": 1,
+      "riskLevel": 2,
+      "fixtureResult": {
+        "summary": "Draft rendering is available in local simulator.",
+        "draftFile": {
+          "previewUrl": "/api/generated-artifacts/local-preview",
+          "downloadUrl": "/api/generated-artifacts/local-download",
+          "saveUrl": "/api/generated-artifacts/local-save"
+        }
+      }
+    }
+  }
+}

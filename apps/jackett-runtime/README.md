@@ -27,6 +27,19 @@ Programs read config files only. They do not read environment variables.
 ./scripts/build-app.sh jackett-runtime
 ```
 
+When publishing through center-app-store, build with the URL that devices will
+use to download the installer package:
+
+```bash
+./scripts/build-app.sh jackett-runtime --installer-package-url https://center-gateway.nexusgen.net/app-store/packages/jackett-runtime_202606.1.tar.gz
+```
+
+This writes `dist/jackett-runtime_202606.1.tar.gz`,
+`dist/jackett-runtime_202606.1.tar.gz.sha256`, and
+`dist/app-store.packaged.json`. Seed `app-store.packaged.json` so the cloud app
+record includes the installer package URL, checksum, Agent capabilities, and
+BT search bubble template.
+
 ## Capabilities
 
 - `jackett-search` → `torrent.search`

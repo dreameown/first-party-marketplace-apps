@@ -1,0 +1,3 @@
+Hermes local development fixture.
+
+This file is addressed through fileRef and served by the local App Broker simulator.

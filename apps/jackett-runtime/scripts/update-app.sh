@@ -26,5 +26,6 @@ chmod +x \
   "${INSTALL_ROOT}/scripts/"*.sh \
   "${INSTALL_ROOT}/scripts/"*.py
 
+"${INSTALL_ROOT}/scripts/build-adapter-image.sh"
 "${INSTALL_ROOT}/scripts/start-runtime.sh" --preserve-api-key
 echo "[jackett-runtime] updated"

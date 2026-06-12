@@ -3,7 +3,7 @@
 > 本文档定义 NexusGen 第一方应用的市场打包规范、构建流程和部署模式。
 > 包含 tar.gz 打包模式、Docker 镜像模式、以及 Center App Store 集成指南。
 >
-> 同步自最新代码（2026-06-10）。
+> 同步自最新代码（2026-06-11）。
 
 ---
 
@@ -76,9 +76,9 @@ my-app/
 **适用场景**: 需要独立运行时环境的应用（如 Hermes Agent）
 
 **特点**:
-- 预构建 Docker 镜像，上传到镜像仓库
-- 应用包中包含镜像 tag 和拉取策略
-- 支持离线安装（镜像预加载）
+- Docker registry 只是运行时制品来源之一
+- 应用 manifest 使用 `artifacts` 声明 registry 镜像、离线 image tar、安装包 tar
+- 支持离线安装（安装包内置 image tar，或由 Center/CDN 提供 per-platform tar）
 - 多容器编排（docker-compose）
 
 **目录结构**:
@@ -86,7 +86,7 @@ my-app/
 ```
 hermes-agent-runtime/
 ├── manifests/
-│   └── app-store.json       # 包含 dockerImage 字段
+│   └── app-store.json       # 包含 artifacts + 兼容 dockerImage 字段
 ├── scripts/
 │   ├── install-app.sh       # 安装脚本
 │   ├── install-systemd.sh   # systemd 服务配置
@@ -112,7 +112,7 @@ hermes-agent-runtime/
 ```
 jackett-runtime/
 ├── manifests/
-│   └── app-store.json       # 包含 dockerImage + adapter 配置
+│   └── app-store.json       # 包含 artifacts + adapter 配置
 ├── scripts/
 │   ├── install-app.sh
 │   ├── install-adapter.sh    # Go adapter 安装
@@ -293,7 +293,40 @@ sha256sum apps/hermes-agent-runtime/dist/hermes-agent-runtime_20260609.2.tar.gz
   "category": "ai",
   "isOfficial": true,
   "publisher": "Publisher Name",
-  "dockerImage": "registry/image:tag",  // Docker 模式需要
+  "dockerImage": "registry/image:tag",  // 兼容字段；新应用应同时声明 artifacts
+  "artifacts": [
+    {
+      "id": "installer-package",
+      "type": "installer_package",
+      "componentId": "app.unique-id",
+      "platform": "linux",
+      "url": "https://installer.nexusgen.net/app-id/app-id_{version}.tar.gz",
+      "sha256": "sha256-hash-here",
+      "required": true,
+      "metadata": {
+        "version": "20260610.1",
+        "archiveType": 1
+      }
+    },
+    {
+      "id": "runtime-image",
+      "type": "docker_image_registry",
+      "componentId": "app.unique-id",
+      "dockerImage": "registry/image:tag",
+      "required": true
+    },
+    {
+      "id": "runtime-image-archive-linux-amd64",
+      "type": "docker_image_archive",
+      "componentId": "app.unique-id",
+      "platform": "linux/amd64",
+      "dockerImage": "registry/image:tag",
+      "url": "https://installer.nexusgen.net/app-id/images/runtime-linux-amd64.tar",
+      "archivePath": "downloads/images/app/linux-amd64.tar",
+      "sha256": "sha256-hash-here",
+      "required": false
+    }
+  ],
   "component": {
     "id": "app.unique-id",
     "installerRoot": "/opt/nas-stack/app-installers/app-id",
@@ -321,6 +354,49 @@ sha256sum apps/hermes-agent-runtime/dist/hermes-agent-runtime_20260609.2.tar.gz
 | `component.appRoot` | path | 是 | 应用运行根目录 |
 | `component.installerPackageUrl` | url | 是 | 安装包下载地址 |
 | `component.installerPackageSha256` | hash | 是 | 安装包 SHA256 校验和 |
+
+### 5.2.1 artifacts 制品契约
+
+`artifacts` 是应用交付的主契约，`dockerImage` 仅用于旧客户端兼容和展示。Center App Store 会把 `artifacts` 写入 `store_app_artifacts`，设备侧读取 `/api/apps` 时会收到同名数组。
+
+| type | 用途 | 关键字段 |
+|------|------|----------|
+| `installer_package` | 应用安装包 tar/tar.zst | `url`、`sha256`、`metadata.version`、`metadata.archiveType` |
+| `docker_image_registry` | 可从 registry 拉取的 Docker 镜像 | `dockerImage` |
+| `docker_image_archive` | 离线 Docker image tar | `platform`、`dockerImage`、`archivePath` 或 `url` |
+| `binary_archive` | CLI/二进制归档 | `platform`、`url`、`sha256` |
+| `model_archive` | 模型权重或模型资源包 | `url`、`sha256`、`metadata` |
+| `compose_bundle` | compose/systemd 等编排资源包 | `url` 或包内 `archivePath` |
+
+平台字段使用 `os/arch` 形式，例如 `linux/amd64`、`linux/arm64`。安装器必须按目标机平台选择匹配 artifact；不能假设构建机和安装机架构一致。
+
+设备侧 Docker 安装优先级：
+
+1. 匹配当前目标平台的 `docker_image_archive`，存在时执行 `docker load -i`；该制品缺失或校验失败时直接报错。
+2. 未声明匹配 tar 时，使用 `docker_image_registry` 或兼容字段 `dockerImage` 拉取镜像。
+3. Local installer 应用可把包内相对路径写入 `archivePath`，路径根目录为安装器展开后的 `installerRoot`。
+4. Local installer 声明 `docker_image_archive.url` 时，NAS 安装器会先按当前平台下载并校验该 tar，再物化到 `installerRoot` 内；若同时声明相对 `archivePath`，会落到该路径，若未声明则落到 `downloads/artifacts/{artifactId}.tar`。
+5. NAS 安装器会在 `config/local-installer-artifacts.json` 写入已准备制品清单。应用脚本应从该清单生成运行时 layout，而不是自己再次推断下载路径。
+
+Center Super Admin 的应用编辑页提供 `artifacts JSON 数组` 字段。运营修改应用时应同步维护该字段；`dockerImage` 只保留用于旧设备展示和单镜像兼容。
+
+### 5.2.2 能力可用性探针
+
+所有从应用市场下载并向 Agent/Hermes 暴露工具的组件，都必须在 `agentCapabilities` 中为依赖配置、账号、索引器、模型、设备或外部服务的能力声明 `availabilityProbe`。该探针随 `app-store.json` 一起发布，不属于安装脚本私有逻辑。
+
+探针端点必须返回统一 numeric enum，主体据此决定能力是否进入模型工具集合：
+
+```json
+{
+  "runtimeStatus": 1,
+  "capabilityStatus": 1,
+  "reasonCode": 0,
+  "configuredResourceCount": 1,
+  "totalResourceCount": 3
+}
+```
+
+`capabilityStatus=1` 表示能力可调用；`2` 表示应用已安装但还未完成业务配置；`3` 表示能力不可用。诊断类 status 工具保留为可调用入口，不应为自身声明探针。
 
 ### 5.3 发布到 Center App Store
 
