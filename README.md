@@ -32,6 +32,7 @@ skill injection or broad host mounts.
 | Document | Description |
 |----------|-------------|
 | [APP_CAPABILITY_TESTING.md](docs/APP_CAPABILITY_TESTING.md) | Testing procedures including widget save/load to target machine directory |
+| [HERMES_LOCAL_DEV_AND_SKILLS_WORKFLOW.md](docs/HERMES_LOCAL_DEV_AND_SKILLS_WORKFLOW.md) | Human-readable Hermes local simulator, skills install/test/develop, and packaging workflow |
 | [APP_PACKAGING_GUIDE.md](docs/APP_PACKAGING_GUIDE.md) | Build modes (tar.gz, Docker, hybrid), packaging flow, and Center App Store integration |
 | [APP_OPERATION_SPEC.md](docs/APP_OPERATION_SPEC.md) | Operations standard including capability loading, runtime management, and monitoring |
 
