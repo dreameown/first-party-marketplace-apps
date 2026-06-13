@@ -4,13 +4,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MANIFEST="${ROOT}/manifests/app-store.json"
 INSTALLER_PACKAGE_URL=""
+INCLUDE_IMAGE_ARCHIVES=0
 
 usage() {
   cat <<USAGE
-usage: $0 [--installer-package-url <https-url>]
+usage: $0 [--installer-package-url <https-url>] [--include-image-archives]
 
 Options:
   --installer-package-url <https-url>  URL clients will use to download this package.
+  --include-image-archives             Include optional Docker image archives in the package.
 USAGE
 }
 
@@ -18,6 +20,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --installer-package-url)
       INSTALLER_PACKAGE_URL="${2:-}"; shift 2 ;;
+    --include-image-archives)
+      INCLUDE_IMAGE_ARCHIVES=1; shift ;;
     -h|--help)
       usage; exit 0 ;;
     *)
@@ -36,6 +40,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as handle:
 PY
 )"
 
+if [[ "${INCLUDE_IMAGE_ARCHIVES}" -eq 1 ]]; then
 python3 - "${ROOT}/config/install.defaults.json" "${ROOT}" <<'PY'
 import json
 import sys
@@ -63,6 +68,7 @@ for item in defaults.get("runtime_image_archives") or []:
         if not archive_path.is_file():
             raise SystemExit(f"runtime image archive is missing for {image} {os_name}/{arch}: {archive_path}")
 PY
+fi
 
 DIST_DIR="${ROOT}/dist"
 PACKAGE_NAME="jackett-runtime_${VERSION}.tar.gz"
@@ -73,10 +79,18 @@ rm -rf "${STAGING_DIR}"
 rm -f "${DIST_DIR}/${PACKAGE_NAME}" "${DIST_DIR}/${PACKAGE_NAME}.sha256" "${PACKAGED_MANIFEST}"
 mkdir -p "${STAGING_DIR}"
 
+tar_excludes=(
+  --exclude="./dist"
+  --exclude="./.DS_Store"
+  --exclude="._*"
+  --exclude="./scripts/__pycache__"
+)
+if [[ "${INCLUDE_IMAGE_ARCHIVES}" -ne 1 ]]; then
+  tar_excludes+=(--exclude="./downloads/images/*.tar")
+fi
+
 COPYFILE_DISABLE=1 tar \
-  --exclude="./dist" \
-  --exclude="./.DS_Store" \
-  --exclude="._*" \
+  "${tar_excludes[@]}" \
   -C "${ROOT}" \
   -cf - \
   . | tar -C "${STAGING_DIR}" -xf -

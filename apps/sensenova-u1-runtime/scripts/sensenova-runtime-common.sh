@@ -5,6 +5,17 @@ sensenova_log() { echo "[sensenova-u1] $*"; }
 sensenova_warn() { echo "[sensenova-u1][warn] $*" >&2; }
 sensenova_die() { echo "[sensenova-u1][error] $*" >&2; exit 1; }
 
+sensenova_docker_login_registry() {
+  local registry="${NAS_SENSENOVA_U1_REGISTRY_HOST:-101.47.73.96:80}"
+  local username="${NAS_SENSENOVA_U1_REGISTRY_USERNAME:-robot$nas_pull}"
+  local password="${NAS_SENSENOVA_U1_REGISTRY_PASSWORD:-Mibbdi4aGaJhBN9qvcCpMBmuiK4FADRp}"
+  [[ -n "${registry}" && -n "${username}" && -n "${password}" ]] || return 0
+  if docker manifest inspect --insecure "${registry}/sensenova/nas-ai-rocm-base:rocm-6.3" >/dev/null 2>&1; then
+    return 0
+  fi
+  printf '%s\n' "${password}" | docker login "${registry}" -u "${username}" --password-stdin >/dev/null
+}
+
 sensenova_read_nas_config_exports() {
   local config_socket="${NAS_CONFIG_SOCKET:-${NAS_RUN_DIR:-/run/nas}/nas-config.sock}"
   if [[ ! -S "${config_socket}" ]]; then
@@ -62,6 +73,9 @@ keys = [
     "NAS_DOWNLOAD_MANAGER_TOKEN",
     "NAS_SOURCE_PROFILE",
     "NAS_SENSENOVA_U1_IMAGE",
+    "NAS_SENSENOVA_U1_REGISTRY_HOST",
+    "NAS_SENSENOVA_U1_REGISTRY_USERNAME",
+    "NAS_SENSENOVA_U1_REGISTRY_PASSWORD",
     "NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX",
     "NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX",
     "NAS_SENSENOVA_U1_ALLOW_IMAGE_PULL",
@@ -220,9 +234,10 @@ sensenova_apply_source_defaults() {
   fi
 
   if [[ "${profile}" == "cn" ]]; then
-    export NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-docker.m.daocloud.io}"
-    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-docker.m.daocloud.io/rocm/dev-ubuntu-22.04:6.3}"
-    export NAS_SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-docker.m.daocloud.io/library/golang:1.24-bookworm}"
+    export NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-101.47.73.96:80/sensenova}"
+    export NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-101.47.73.96:80/dockerhub}"
+    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-101.47.73.96:80/dockerhub/rocm/dev-ubuntu-22.04:6.3}"
+    export NAS_SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-101.47.73.96:80/dockerhub/library/golang:1.24-bookworm}"
     export NAS_SENSENOVA_U1_PIP_INDEX_URL="${NAS_SENSENOVA_U1_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
     export NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-https://mirrors.aliyun.com/pytorch-wheels/rocm6.3}"
   else

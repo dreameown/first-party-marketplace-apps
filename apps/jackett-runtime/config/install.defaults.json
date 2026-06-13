@@ -2,14 +2,14 @@
   "install_root": "/opt/nas-stack/apps/jackett-runtime",
   "state_root": "/var/lib/nas/apps/jackett-runtime",
   "installer_state_dir": "/var/lib/nas/app-installers/jackett-runtime",
-  "package_version": "202606.1",
+  "package_version": "202606.2",
   "compose_project_name": "nas-jackett",
   "adapter_image": "nas-jackett-adapter:202606.1",
-  "jackett_image": "lscr.io/linuxserver/jackett:latest",
-  "require_local_runtime_images": true,
+  "jackett_image": "101.47.73.96:80/lscr/linuxserver/jackett:latest",
+  "require_local_runtime_images": false,
   "runtime_image_archives": [
     {
-      "image": "lscr.io/linuxserver/jackett:latest",
+      "image": "101.47.73.96:80/lscr/linuxserver/jackett:latest",
       "platforms": [
         {
           "os": "linux",

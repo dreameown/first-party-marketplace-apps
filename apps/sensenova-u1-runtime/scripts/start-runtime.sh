@@ -43,6 +43,7 @@ export SENSENOVA_U1_GO_BUILD_IMAGE
 export SENSENOVA_U1_PIP_INDEX_URL
 export SENSENOVA_U1_TORCH_ROCM_INDEX_URL
 
+sensenova_docker_login_registry
 "${ROOT}/scripts/prepare-runtime-images.sh"
 
 docker compose -p nas-sensenova-u1 -f "${ROOT}/docker-compose.yml" up -d sensenova-u1-runtime

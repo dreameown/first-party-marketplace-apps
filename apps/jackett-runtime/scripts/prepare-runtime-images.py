@@ -121,9 +121,9 @@ def main() -> int:
             )
             docker_load(archive)
         if not image_exists_for_platform(image, platform):
-            if image_exists(image):
-                inspected = inspect_image_platform(image)
-                found = "unknown" if inspected is None else f"{inspected[0]}/{inspected[1]}"
+            inspected = inspect_image_platform(image)
+            if inspected is not None:
+                found = f"{inspected[0]}/{inspected[1]}"
                 missing.append(f"{image} ({archive}; loaded platform {found}, expected {platform[0]}/{platform[1]})")
             else:
                 missing.append(f"{image} ({archive})")

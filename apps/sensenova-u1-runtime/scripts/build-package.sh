@@ -3,6 +3,34 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MANIFEST="${ROOT}/manifests/app-store.json"
+INSTALLER_PACKAGE_URL=""
+INCLUDE_IMAGE_ARCHIVES=0
+
+usage() {
+  cat <<USAGE
+usage: $0 [--installer-package-url <https-url>] [--include-image-archives]
+
+Options:
+  --installer-package-url <https-url>  URL clients will use to download this package.
+  --include-image-archives             Include optional Docker image tar archives under images/.
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --installer-package-url)
+      INSTALLER_PACKAGE_URL="${2:-}"; shift 2 ;;
+    --include-image-archives)
+      INCLUDE_IMAGE_ARCHIVES=1; shift ;;
+    -h|--help)
+      usage; exit 0 ;;
+    *)
+      echo "[sensenova-u1-package][error] unknown arg: $1" >&2
+      usage
+      exit 2
+      ;;
+  esac
+done
 
 if [[ ! -f "${MANIFEST}" ]]; then
   echo "[sensenova-u1-package][error] missing manifest: ${MANIFEST}" >&2
@@ -20,16 +48,75 @@ PY
 
 DIST_DIR="${ROOT}/dist"
 PACKAGE_NAME="sensenova-u1-runtime_${VERSION}.tar.gz"
+PACKAGED_MANIFEST="${DIST_DIR}/app-store.packaged.json"
 mkdir -p "${DIST_DIR}"
-rm -f "${DIST_DIR}/${PACKAGE_NAME}" "${DIST_DIR}/${PACKAGE_NAME}.sha256"
+rm -f "${DIST_DIR}/${PACKAGE_NAME}" "${DIST_DIR}/${PACKAGE_NAME}.sha256" "${PACKAGED_MANIFEST}"
+
+tar_excludes=(
+  --exclude="./dist"
+  --exclude="./.DS_Store"
+  --exclude="._*"
+)
+if [[ "${INCLUDE_IMAGE_ARCHIVES}" -ne 1 ]]; then
+  tar_excludes+=(--exclude="./images/*.tar")
+fi
 
 COPYFILE_DISABLE=1 tar \
-  --exclude="./dist" \
-  --exclude="./.DS_Store" \
-  --exclude="._*" \
+  "${tar_excludes[@]}" \
   -C "${ROOT}" \
   -czf "${DIST_DIR}/${PACKAGE_NAME}" \
   .
 
 sha256sum "${DIST_DIR}/${PACKAGE_NAME}" >"${DIST_DIR}/${PACKAGE_NAME}.sha256"
+SHA256="$(awk '{print $1}' "${DIST_DIR}/${PACKAGE_NAME}.sha256")"
+
+python3 - "${MANIFEST}" "${PACKAGED_MANIFEST}" "${INSTALLER_PACKAGE_URL}" "${SHA256}" "${ROOT}" "${INCLUDE_IMAGE_ARCHIVES}" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+manifest_path, output_path, package_url, package_sha256, root_path, include_image_archives = sys.argv[1:7]
+root = Path(root_path)
+include_archives = include_image_archives == "1"
+with open(manifest_path, "r", encoding="utf-8") as handle:
+    manifest = json.load(handle)
+
+component = dict(manifest.get("component") or {})
+component["installerPackageSha256"] = package_sha256
+component["installerPackageArchiveType"] = int(component.get("installerPackageArchiveType") or 1)
+if package_url:
+    if not (package_url.startswith("https://") or package_url.startswith("http://")):
+        raise SystemExit("installer package url must be http or https")
+    component["installerPackageUrl"] = package_url
+manifest["component"] = component
+
+artifacts = []
+for artifact in manifest.get("artifacts") or []:
+    item = dict(artifact)
+    if item.get("type") == "installer_package":
+        item["sha256"] = package_sha256
+        if package_url:
+            item["url"] = package_url
+    if include_archives and item.get("type") == "docker_image_archive":
+        archive_path = str(item.get("archivePath") or "").strip()
+        if archive_path:
+            path = Path(archive_path)
+            if not path.is_absolute():
+                path = root / path
+            if path.is_file():
+                digest = hashlib.sha256()
+                with path.open("rb") as handle:
+                    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                item["sha256"] = digest.hexdigest()
+    artifacts.append(item)
+manifest["artifacts"] = artifacts
+
+with open(output_path, "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=2, ensure_ascii=False)
+    handle.write("\n")
+PY
+
 echo "${DIST_DIR}/${PACKAGE_NAME}"
+echo "${PACKAGED_MANIFEST}"

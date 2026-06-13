@@ -20,6 +20,19 @@ fi
 python3 "${ROOT}/scripts/write_runtime_layout.py" "${DEFAULTS}" "${PRESERVE_API_KEY[@]}"
 python3 "${ROOT}/scripts/render_compose.py" "${LAYOUT}"
 python3 "${ROOT}/scripts/write_edge_proxy.py" "${DEFAULTS}"
+
+docker_registry_login() {
+  local registry="${NAS_JACKETT_REGISTRY_HOST:-101.47.73.96:80}"
+  local username="${NAS_JACKETT_REGISTRY_USERNAME:-robot$nas_pull}"
+  local password="${NAS_JACKETT_REGISTRY_PASSWORD:-Mibbdi4aGaJhBN9qvcCpMBmuiK4FADRp}"
+  [[ -n "${registry}" && -n "${username}" && -n "${password}" ]] || return 0
+  if docker manifest inspect --insecure "${registry}/lscr/linuxserver/jackett:latest" >/dev/null 2>&1; then
+    return 0
+  fi
+  printf '%s\n' "${password}" | docker login "${registry}" -u "${username}" --password-stdin >/dev/null
+}
+
+docker_registry_login
 python3 "${ROOT}/scripts/prepare-runtime-images.py" "${ROOT}" "${LAYOUT}"
 
 ADAPTER_IMAGE="$(

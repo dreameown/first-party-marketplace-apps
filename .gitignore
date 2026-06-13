@@ -2,6 +2,9 @@
 __pycache__/
 apps/*/dist/
 apps/*/downloads/images/
+apps/*/images/*.tar
+apps/*/images/*.tar.gz
+apps/*/images/*.tgz
 devkit/examples/artifacts/
 apps/*/dev/artifacts/
 apps/*/dev/workspace/*
