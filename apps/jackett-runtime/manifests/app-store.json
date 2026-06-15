@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "download",
   "icon": "search",
-  "version": "202606.2",
+  "version": "202606.10",
   "size": "Jackett + adapter",
   "isOfficial": true,
   "publisher": "NAS Download System",
@@ -38,16 +38,16 @@
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
-    "installerPackageUrl": "http://101.47.73.96/installer/jackett-runtime/jackett-runtime_202606.2.tar.gz",
-    "installerPackageSha256": "421b19a7bf7f356cc2d3d74e8e217f5726cfde6f4a840aef90699c27fbbf566b",
-    "installerPackageVersion": "202606.2",
+    "installerPackageUrl": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.10.tar.gz",
+    "installerPackageSha256": "",
+    "installerPackageVersion": "202606.10",
     "installerPackageArchiveType": 1,
     "idleStopSeconds": 900,
     "sourceProfiles": {
       "cn": {
-        "dockerImagePrefix": "101.47.73.96:80/lscr",
-        "dockerInsecureRegistries": ["101.47.73.96:80"],
-        "jackettImage": "101.47.73.96:80/lscr/linuxserver/jackett:latest"
+        "dockerImagePrefix": "docker.nexusgen.one/lscr",
+        "dockerInsecureRegistries": [],
+        "jackettImage": "docker.nexusgen.one/lscr/linuxserver/jackett:latest"
       },
       "global": {
         "dockerImagePrefix": "",
@@ -61,11 +61,11 @@
       "type": "installer_package",
       "componentId": "net.jackett",
       "platform": "linux",
-      "url": "http://101.47.73.96/installer/jackett-runtime/jackett-runtime_202606.2.tar.gz",
-      "sha256": "421b19a7bf7f356cc2d3d74e8e217f5726cfde6f4a840aef90699c27fbbf566b",
+      "url": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.10.tar.gz",
+      "sha256": "",
       "required": true,
       "metadata": {
-        "version": "202606.2",
+        "version": "202606.10",
         "archiveType": 1
       }
     },
@@ -80,19 +80,8 @@
       "id": "jackett-image",
       "type": "docker_image_registry",
       "componentId": "net.jackett",
-      "dockerImage": "101.47.73.96:80/lscr/linuxserver/jackett:latest",
+      "dockerImage": "docker.nexusgen.one/lscr/linuxserver/jackett:latest",
       "required": true
-    },
-    {
-      "id": "jackett-image-archive-linux-amd64",
-      "type": "docker_image_archive",
-      "componentId": "net.jackett",
-      "platform": "linux/amd64",
-      "dockerImage": "101.47.73.96:80/lscr/linuxserver/jackett:latest",
-      "url": "http://101.47.73.96/installer/jackett-runtime/images/jackett/linux-amd64.tar",
-      "archivePath": "downloads/images/jackett/linux-amd64.tar",
-      "sha256": "982a7600835dbaf643f3b04007413c280e306e589315cd23de3dbe65fbf2c6f8",
-      "required": false
     }
   ],
   "agentCapabilityExtensions": {

@@ -90,10 +90,13 @@ if [[ "${INCLUDE_IMAGE_ARCHIVES}" -ne 1 ]]; then
 fi
 
 COPYFILE_DISABLE=1 tar \
+  --no-xattrs \
   "${tar_excludes[@]}" \
   -C "${ROOT}" \
   -cf - \
-  . | tar -C "${STAGING_DIR}" -xf -
+  . | tar --no-xattrs -C "${STAGING_DIR}" -xf -
+
+cp "${ROOT}/../../shared/scripts/docker-registry-auth.sh" "${STAGING_DIR}/scripts/nas-docker-registry-auth.sh"
 
 python3 - "${STAGING_DIR}/manifests/app-store.json" <<'PY'
 import json
@@ -132,6 +135,7 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build \
   "${ROOT}/cmd/runtime"
 
 COPYFILE_DISABLE=1 tar \
+  --no-xattrs \
   --exclude="./.DS_Store" \
   --exclude="._*" \
   -C "${STAGING_DIR}" \

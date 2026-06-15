@@ -49,8 +49,11 @@ PY
 DIST_DIR="${ROOT}/dist"
 PACKAGE_NAME="sensenova-u1-runtime_${VERSION}.tar.gz"
 PACKAGED_MANIFEST="${DIST_DIR}/app-store.packaged.json"
+STAGING_DIR="${DIST_DIR}/package-staging"
 mkdir -p "${DIST_DIR}"
+rm -rf "${STAGING_DIR}"
 rm -f "${DIST_DIR}/${PACKAGE_NAME}" "${DIST_DIR}/${PACKAGE_NAME}.sha256" "${PACKAGED_MANIFEST}"
+mkdir -p "${STAGING_DIR}"
 
 tar_excludes=(
   --exclude="./dist"
@@ -64,6 +67,41 @@ fi
 COPYFILE_DISABLE=1 tar \
   "${tar_excludes[@]}" \
   -C "${ROOT}" \
+  -cf - \
+  . | tar -C "${STAGING_DIR}" -xf -
+
+cp "${ROOT}/../../shared/scripts/docker-registry-auth.sh" "${STAGING_DIR}/scripts/nas-docker-registry-auth.sh"
+
+python3 - "${STAGING_DIR}/manifests/app-store.json" <<'PY'
+import json
+import sys
+
+manifest_path = sys.argv[1]
+with open(manifest_path, "r", encoding="utf-8") as handle:
+    manifest = json.load(handle)
+
+component = dict(manifest.get("component") or {})
+if "installerPackageSha256" in component:
+    component["installerPackageSha256"] = ""
+manifest["component"] = component
+
+artifacts = []
+for artifact in manifest.get("artifacts") or []:
+    item = dict(artifact)
+    if item.get("type") == "installer_package":
+        item["sha256"] = ""
+    artifacts.append(item)
+manifest["artifacts"] = artifacts
+
+with open(manifest_path, "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=2, ensure_ascii=False)
+    handle.write("\n")
+PY
+
+COPYFILE_DISABLE=1 tar \
+  --exclude="./.DS_Store" \
+  --exclude="._*" \
+  -C "${STAGING_DIR}" \
   -czf "${DIST_DIR}/${PACKAGE_NAME}" \
   .
 

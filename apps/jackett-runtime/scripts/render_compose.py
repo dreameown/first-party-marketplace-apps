@@ -9,6 +9,39 @@ def load_json(path: Path) -> dict:
         return json.load(handle)
 
 
+def render_timezone_environment(layout: dict) -> str:
+    timezone = str(layout.get("timezone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
+    return f"""    environment:
+      TZ: {timezone}
+"""
+
+
+def render_timezone_mounts(layout: dict) -> str:
+    files = layout.get("host_timezone_files")
+    if not isinstance(files, dict):
+        return ""
+    mounts = []
+    localtime = str(files.get("localtime") or "").strip()
+    timezone = str(files.get("timezone") or "").strip()
+    if localtime:
+        mounts.append(
+            f"""      - type: bind
+        source: {localtime}
+        target: /etc/localtime
+        read_only: true"""
+        )
+    if timezone:
+        mounts.append(
+            f"""      - type: bind
+        source: {timezone}
+        target: /etc/timezone
+        read_only: true"""
+        )
+    if not mounts:
+        return ""
+    return "\n".join(mounts) + "\n"
+
+
 def render(layout: dict) -> str:
     required = [
         "compose_output_path",
@@ -26,13 +59,18 @@ def render(layout: dict) -> str:
         if value is None or str(value).strip() == "":
             raise ValueError(f"layout field is required: {key}")
 
+    timezone_environment = render_timezone_environment(layout)
+    timezone_mounts = render_timezone_mounts(layout)
+
     return f"""services:
   jackett:
     image: {layout["jackett_image"]}
     container_name: {layout["compose_project_name"]}-jackett
     restart: unless-stopped
     user: "0:0"
+{timezone_environment.rstrip()}
     volumes:
+{timezone_mounts.rstrip()}
       - type: bind
         source: {layout["jackett_config_dir"]}
         target: /config
@@ -48,8 +86,10 @@ def render(layout: dict) -> str:
     restart: unless-stopped
     depends_on:
       - jackett
+{timezone_environment.rstrip()}
     command: ["/jackett-adapter", "-config", "/config/runtime.json"]
     volumes:
+{timezone_mounts.rstrip()}
       - type: bind
         source: {layout["adapter_config_file"]}
         target: /config/runtime.json

@@ -380,7 +380,33 @@ sha256sum apps/hermes-agent-runtime/dist/hermes-agent-runtime_20260609.2.tar.gz
 
 Center Super Admin 的应用编辑页提供 `artifacts JSON 数组` 字段。运营修改应用时应同步维护该字段；`dockerImage` 只保留用于旧设备展示和单镜像兼容。
 
-### 5.2.2 能力可用性探针
+### 5.2.2 私有 Docker Registry 凭据
+
+应用 manifest 只能声明镜像地址，不能携带 registry 密码、token 或 Docker config。私有 registry 凭据属于设备系统级 secret，由安装器或设备初始化流程统一放置；应用脚本只读取统一位置并执行 `docker login`。
+
+推荐设备侧凭据文件：
+
+```json
+{
+  "registries": [
+    {
+      "host": "docker.nexusgen.one",
+      "username": "robot$nas_pull",
+      "password": "<pull-password>"
+    }
+  ]
+}
+```
+
+读取优先级：
+
+1. 显式配置文件：`NAS_DOCKER_REGISTRY_CREDENTIALS_FILE`
+2. 系统 secret：`$NAS_SECRETS_DIR/docker-registries.json`，默认 `/secret/docker-registries.json`
+3. 系统配置：`$NAS_CONFIG_DIR/docker-registries.json`，默认 `/etc/nas/docker-registries.json`
+
+应用包禁止把真实凭据写入 `app-store.json`、`install.defaults.json`、systemd unit、compose 文件或脚本默认值。若 registry 凭据缺失，应用应让 Docker pull 失败并暴露明确日志，设备初始化或安装器负责补齐系统级凭据。
+
+### 5.2.3 能力可用性探针
 
 所有从应用市场下载并向 Agent/Hermes 暴露工具的组件，都必须在 `agentCapabilities` 中为依赖配置、账号、索引器、模型、设备或外部服务的能力声明 `availabilityProbe`。该探针随 `app-store.json` 一起发布，不属于安装脚本私有逻辑。
 
@@ -398,20 +424,104 @@ Center Super Admin 的应用编辑页提供 `artifacts JSON 数组` 字段。运
 
 `capabilityStatus=1` 表示能力可调用；`2` 表示应用已安装但还未完成业务配置；`3` 表示能力不可用。诊断类 status 工具保留为可调用入口，不应为自身声明探针。
 
-### 5.3 发布到 Center App Store
+### 5.3 一键发布到对象存储与 Center App Store
 
-#### 5.3.1 Staging 频道发布
+首选使用统一发布器，不再为每个应用单独写上传脚本。发布器负责：
+
+1. 可选执行应用打包脚本，并把最终下载 URL 写入 `dist/app-store.packaged.json`
+2. 计算安装包 SHA256，生成 `.sha256` sidecar
+3. 上传安装包和 sidecar 到发布存储
+4. 把 packaged manifest 发布到 Center App Store
+5. 验证公开 App Store API 中的版本、URL、sha 和 artifacts
+
+首次使用时复制示例配置，填写本机私有发布参数：
+
+```bash
+cd first-party-marketplace-apps
+cp publish.config.example.json publish.config.json
+mkdir -p .secrets
+printf '%s' '<device-admin-password>' > .secrets/device-admin-password
+chmod 600 .secrets/device-admin-password
+```
+
+`publish.config.json` 已被 `.gitignore` 忽略，不能提交到仓库。
+
+#### 5.3.1 日常发布
+
+```bash
+cd first-party-marketplace-apps
+
+# build -> upload -> app-store upsert -> public API verify
+./scripts/publish-app.sh --profile shan-cloud --app jackett-runtime --build
+./scripts/publish-app.sh --profile shan-cloud --app sensenova-u1-runtime --build
+./scripts/publish-app.sh --profile shan-cloud --app hermes-agent-runtime --build
+```
+
+需要随包发布 Docker image tar 时：
+
+```bash
+./scripts/publish-app.sh \
+  --profile shan-cloud \
+  --app sensenova-u1-runtime \
+  --build \
+  --include-image-archives
+```
+
+只更新商店，不重新上传：
+
+```bash
+./scripts/publish-app.sh --profile shan-cloud --app jackett-runtime --skip-upload
+```
+
+只验证计划，不触碰远端：
+
+```bash
+./scripts/publish-app.sh --profile shan-cloud --app jackett-runtime --build --dry-run
+```
+
+#### 5.3.2 发布配置
+
+```bash
+{
+  "profiles": {
+    "shan-cloud": {
+      "publicBaseUrl": "https://installer.nexusgen.net",
+      "appPathTemplates": {
+        "default": "{app}/{file}",
+        "sensenova-u1-runtime": "{app}/{versionMajor}/{file}"
+      },
+      "upload": {
+        "mode": "scp",
+        "sshHost": "root@101.47.73.96",
+        "remoteRoot": "/var/www/html/installer"
+      },
+      "appStore": {
+        "adminBaseUrl": "http://device-admin.nexusgen.net",
+        "username": "admin",
+        "passwordFile": "./.secrets/device-admin-password"
+      }
+    }
+  }
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|------|------|
+| `publicBaseUrl` | 安装包公开访问根 URL |
+| `appPathTemplates.default` | 默认 URL 路径模板，支持 `{app}`、`{file}`、`{version}`、`{versionMajor}` |
+| `upload.mode` | 当前支持 `scp` |
+| `upload.remoteRoot` | 与 `publicBaseUrl` 对应的远端文件根目录 |
+| `appStore.adminBaseUrl` | 管理后台地址 |
+| `appStore.passwordFile` | 本地私有密码文件路径，不提交 |
+
+#### 5.3.3 高级：直接 seed Center App Store
+
+在能直接访问 center-app-store 内网 API、并且已经具备 JWT secret 的环境中，可以使用底层 seed 脚本：
 
 ```bash
 cd nas_center/center-app-store
-npm run seed:store-app -- \
-  --channel beta \
-  --manifest ../../first-party-marketplace-apps/apps/my-app/manifests/app-store.json
-```
-
-#### 5.3.2 Production 频道发布
-
-```bash
 npm run seed:store-app -- \
   --channel stable \
   --manifest ../../first-party-marketplace-apps/apps/my-app/manifests/app-store.json

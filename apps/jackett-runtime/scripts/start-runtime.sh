@@ -11,7 +11,43 @@ with open(sys.argv[1], "r", encoding="utf-8") as handle:
     print(json.load(handle)["state_root"])
 PY
 )"
+INSTALLER_STATE_DIR="$(
+  python3 - "${DEFAULTS}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    print(json.load(handle)["installer_state_dir"])
+PY
+)"
 LAYOUT="${STATE_ROOT}/layout.json"
+
+write_running_state() {
+  mkdir -p "${INSTALLER_STATE_DIR}"
+  python3 - "${INSTALLER_STATE_DIR}/install-state.json" "${ROOT}" "${DEFAULTS}" <<'PY'
+import json
+import sys
+from datetime import datetime, timezone
+
+state_path, install_root, defaults_path = sys.argv[1:4]
+with open(defaults_path, "r", encoding="utf-8") as handle:
+    defaults = json.load(handle)
+payload = {
+    "schema_version": 1,
+    "component_id": defaults["edge_proxy_service_key"],
+    "package_version": defaults["package_version"],
+    "install_status": 5,
+    "reason": 0,
+    "phase": 8,
+    "progress_percent": 100,
+    "detail_code": 0,
+    "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "install_root": install_root,
+}
+with open(state_path, "w", encoding="utf-8") as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write("\n")
+PY
+}
 
 PRESERVE_API_KEY=()
 if [[ "${1:-}" == "--preserve-api-key" ]]; then
@@ -21,18 +57,11 @@ python3 "${ROOT}/scripts/write_runtime_layout.py" "${DEFAULTS}" "${PRESERVE_API_
 python3 "${ROOT}/scripts/render_compose.py" "${LAYOUT}"
 python3 "${ROOT}/scripts/write_edge_proxy.py" "${DEFAULTS}"
 
-docker_registry_login() {
-  local registry="${NAS_JACKETT_REGISTRY_HOST:-101.47.73.96:80}"
-  local username="${NAS_JACKETT_REGISTRY_USERNAME:-robot$nas_pull}"
-  local password="${NAS_JACKETT_REGISTRY_PASSWORD:-Mibbdi4aGaJhBN9qvcCpMBmuiK4FADRp}"
-  [[ -n "${registry}" && -n "${username}" && -n "${password}" ]] || return 0
-  if docker manifest inspect --insecure "${registry}/lscr/linuxserver/jackett:latest" >/dev/null 2>&1; then
-    return 0
-  fi
-  printf '%s\n' "${password}" | docker login "${registry}" -u "${username}" --password-stdin >/dev/null
-}
-
-docker_registry_login
+source "${ROOT}/scripts/nas-docker-registry-auth.sh"
+nas_docker_registry_login \
+  "${NAS_JACKETT_REGISTRY_HOST:-docker.nexusgen.one}" \
+  "${NAS_JACKETT_REGISTRY_HOST:-docker.nexusgen.one}/lscr/linuxserver/jackett:latest" \
+  "NAS_JACKETT"
 python3 "${ROOT}/scripts/prepare-runtime-images.py" "${ROOT}" "${LAYOUT}"
 
 ADAPTER_IMAGE="$(
@@ -65,4 +94,5 @@ PY
 )"
 
 docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" up -d --remove-orphans
+write_running_state
 echo "[jackett-runtime] started"

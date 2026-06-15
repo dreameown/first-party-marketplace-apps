@@ -23,6 +23,68 @@ def write_json(path: Path, payload: dict) -> None:
         handle.write("\n")
 
 
+def parse_env_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    result: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key:
+            result[key] = value.strip().strip("'\"")
+    return result
+
+
+def is_safe_timezone_char(value: str) -> bool:
+    return value.isalnum() or value in {"/", "_", "-", "+"}
+
+
+def normalize_timezone(raw: object) -> str:
+    value = str(raw or "").strip()
+    if not value or value.startswith("/") or ".." in value:
+        return "Asia/Shanghai"
+    if any(not is_safe_timezone_char(ch) for ch in value):
+        return "Asia/Shanghai"
+    return value
+
+
+def host_timezone() -> str:
+    nas_env = parse_env_file(Path("/etc/nas/nas.env"))
+    if nas_env.get("NAS_TIMEZONE"):
+        return normalize_timezone(nas_env["NAS_TIMEZONE"])
+    timezone_file = Path("/etc/timezone")
+    if timezone_file.is_file():
+        first_line = timezone_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+        if first_line:
+            return normalize_timezone(first_line[0])
+    localtime = Path("/etc/localtime")
+    try:
+        target = localtime.resolve()
+    except OSError:
+        target = Path()
+    marker = "/zoneinfo/"
+    text = str(target)
+    if marker in text:
+        return normalize_timezone(text.split(marker, 1)[1])
+    return "Asia/Shanghai"
+
+
+def existing_host_timezone_files() -> dict[str, str]:
+    files: dict[str, str] = {}
+    localtime = Path("/etc/localtime")
+    timezone_file = Path("/etc/timezone")
+    if localtime.exists():
+        files["localtime"] = str(localtime)
+    if timezone_file.is_file():
+        files["timezone"] = str(timezone_file)
+    return files
+
+
 def normalize_base_path(raw: object) -> str:
     value = str(raw or "").strip()
     if not value:
@@ -108,6 +170,11 @@ def runtime_image_archives(defaults: dict, prepared_payload: dict) -> list:
     return result
 
 
+def runtime_image_aliases(defaults: dict) -> list:
+    aliases = defaults.get("runtime_image_aliases") or []
+    return aliases if isinstance(aliases, list) else []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("defaults_path")
@@ -160,12 +227,15 @@ def main() -> int:
         "jackett_image": defaults["jackett_image"],
         "require_local_runtime_images": bool(defaults.get("require_local_runtime_images", False)),
         "runtime_image_archives": runtime_image_archives(defaults, prepared_payload),
+        "runtime_image_aliases": runtime_image_aliases(defaults),
         "adapter_config_file": str(adapter_config_file),
         "jackett_config_dir": str(jackett_config_dir),
         "jackett_data_dir": str(jackett_data_dir),
         "nas_run_dir": "/run/nas",
         "jackett_admin_port": defaults["jackett_admin_port"],
         "public_base_path": public_base_path,
+        "timezone": host_timezone(),
+        "host_timezone_files": existing_host_timezone_files(),
     }
     write_json(state_root / "layout.json", layout)
     print(str(state_root / "layout.json"))

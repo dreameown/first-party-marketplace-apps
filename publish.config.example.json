@@ -1,0 +1,21 @@
+{
+  "profiles": {
+    "shan-cloud": {
+      "publicBaseUrl": "https://installer.nexusgen.net",
+      "appPathTemplates": {
+        "default": "{app}/{file}",
+        "sensenova-u1-runtime": "{app}/{versionMajor}/{file}"
+      },
+      "upload": {
+        "mode": "scp",
+        "sshHost": "root@101.47.73.96",
+        "remoteRoot": "/var/www/html/installer"
+      },
+      "appStore": {
+        "adminBaseUrl": "http://device-admin.nexusgen.net",
+        "username": "admin",
+        "passwordFile": "./.secrets/device-admin-password"
+      }
+    }
+  }
+}

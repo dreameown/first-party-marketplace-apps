@@ -61,6 +61,35 @@ def image_exists_for_platform(image: str, platform: tuple[str, str]) -> bool:
     return inspected == platform
 
 
+def docker_tag(source: str, target: str) -> None:
+    subprocess.run(["docker", "tag", source, target], check=True)
+
+
+def apply_image_aliases(layout: dict, platform: tuple[str, str]) -> None:
+    aliases = layout.get("runtime_image_aliases") or []
+    if not isinstance(aliases, list):
+        raise ValueError("runtime image aliases must be an array")
+    for item in aliases:
+        if not isinstance(item, dict):
+            raise ValueError("runtime image alias entry must be an object")
+        target = str(item.get("target") or "").strip()
+        sources = item.get("sources") or []
+        if not target:
+            raise ValueError("runtime image alias target is required")
+        if image_exists_for_platform(target, platform):
+            continue
+        if not isinstance(sources, list):
+            raise ValueError("runtime image alias sources must be an array")
+        for raw_source in sources:
+            source = str(raw_source or "").strip()
+            if not source:
+                continue
+            if image_exists_for_platform(source, platform):
+                print(f"[jackett-runtime] tag local runtime image {source} as {target}", flush=True)
+                docker_tag(source, target)
+                break
+
+
 def docker_load(archive_path: Path) -> None:
     subprocess.run(["docker", "load", "-i", str(archive_path)], check=True)
 
@@ -99,6 +128,8 @@ def main() -> int:
     archives = layout.get("runtime_image_archives") or []
     require_local = bool(layout.get("require_local_runtime_images"))
     platform = docker_platform()
+
+    apply_image_aliases(layout, platform)
 
     missing: list[str] = []
     for item in archives:

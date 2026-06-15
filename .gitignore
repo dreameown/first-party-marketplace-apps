@@ -9,3 +9,4 @@ devkit/examples/artifacts/
 apps/*/dev/artifacts/
 apps/*/dev/workspace/*
 !apps/*/dev/workspace/.gitkeep
+publish.config.json
