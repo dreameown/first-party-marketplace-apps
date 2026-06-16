@@ -93,6 +93,27 @@ from the package-declared candidate list in `images/hermes-agent-runtime-images.
 and tags the successful candidate back to the canonical image name. It does not
 change the customer's Docker daemon mirror configuration.
 
+## Runtime Storage
+
+Hermes keeps adapter session homes, Git/Python/Node/Cargo client config, and
+ACP state under `/opt/data` inside the container. By default this is bound from:
+
+```text
+${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime/data
+```
+
+Generated files and task workspace remain under `/workspace`, bound from the NAS
+AI workspace on the data disk:
+
+```text
+${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime/workspace
+```
+
+Keeping `/opt/data` beside the workspace keeps Hermes' SQLite session store,
+gateway lock, and ACP homes off the system partition. The system app state under
+`/var/lib/nas/app-installers/hermes-agent-runtime` is still used for small
+installer files such as the API key and runtime env file.
+
 ## Overseas Network Access
 
 Hermes runs inside isolated containers, so overseas network policy must be

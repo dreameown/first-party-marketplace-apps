@@ -26,4 +26,5 @@ chmod +x \
   "${INSTALL_ROOT}/scripts/"*.py
 
 "${INSTALL_ROOT}/scripts/install-systemd.sh"
+"${INSTALL_ROOT}/scripts/start-runtime.sh" --preserve-api-key
 echo "[jackett-runtime] installed at ${INSTALL_ROOT}"

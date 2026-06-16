@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260609.2"
+HERMES_PACKAGE_VERSION="20260616.4"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
 HERMES_DEFAULT_INSTALL_ROOT="/opt/nas-stack/apps/hermes-agent-runtime"
 HERMES_DEFAULT_STATE_DIR="/var/lib/nas/app-installers/hermes-agent-runtime"
+HERMES_RUNTIME_DATA_DIR_NAME="data"
+HERMES_RUNTIME_WORKSPACE_DIR_NAME="workspace"
 HERMES_DEFAULT_IMAGE="nousresearch/hermes-agent:latest"
 HERMES_DEFAULT_HOST_PORT="38643"
 HERMES_DEFAULT_WEB_HOST_PORT="38645"
@@ -15,7 +17,8 @@ HERMES_DEFAULT_GID="10000"
 HERMES_DEFAULT_INFERENCE_PROVIDER="custom"
 HERMES_DEFAULT_MODEL_ID="qwen3.6-flash"
 HERMES_DEFAULT_OPENAI_API_KEY="nas-ai-system"
-HERMES_DEFAULT_SEARCH_ENGINE_URL="https://www.baidu.com/s?wd="
+HERMES_BUILTIN_DEFAULT_SEARCH_ENGINE_URL="https://www.baidu.com/s?wd="
+HERMES_DEFAULT_GATEWAY_ALLOW_ALL_USERS="true"
 HERMES_PULL_ATTEMPT_TIMEOUT_SECONDS="1800"
 HERMES_EDGE_PROXY_CONFIG_DIR="/var/lib/nas/edge-proxy.d"
 HERMES_EDGE_PROXY_FRAGMENT="hermes-agent-runtime.json"
@@ -74,6 +77,31 @@ hermes_directory_has_entries() {
   local path="$1"
   [[ -d "${path}" ]] || return 1
   find "${path}" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q .
+}
+
+hermes_assert_runtime_data_path_healthy() {
+  local path="$1"
+  local label="$2"
+  local parent
+  parent="$(dirname "${path}")"
+
+  if [[ ! -d "${parent}" ]]; then
+    hermes_die "${label} parent is missing: ${parent}"
+  fi
+  if ! timeout 5s stat "${parent}" >/dev/null 2>&1; then
+    hermes_die "${label} parent is not accessible: ${parent} (DATA_MOUNT_UNAVAILABLE)"
+  fi
+
+  mkdir -p "${path}" || hermes_die "${label} cannot be created: ${path} (DATA_MOUNT_UNAVAILABLE)"
+  if ! timeout 5s stat "${path}" >/dev/null 2>&1; then
+    hermes_die "${label} is not accessible: ${path} (DATA_MOUNT_UNAVAILABLE)"
+  fi
+
+  local probe="${path}/.hermes-data-healthcheck.$$"
+  if ! (printf 'ok\n' >"${probe}" && sync -f "${probe}" >/dev/null 2>&1 && rm -f "${probe}") 2>/dev/null; then
+    rm -f "${probe}" >/dev/null 2>&1 || true
+    hermes_die "${label} is not writable: ${path} (DATA_MOUNT_UNAVAILABLE)"
+  fi
 }
 
 hermes_ensure_runtime_permissions() {
@@ -243,6 +271,12 @@ hermes_resolve_gateway_secret() {
   [[ -n "${GATEWAY_DEVICE_PROXY_SHARED_SECRET:-}" ]] || hermes_die "NexusGen gateway secret is required"
 }
 
+hermes_resolve_gateway_runtime_env() {
+  export GATEWAY_ALLOW_ALL_USERS="${GATEWAY_ALLOW_ALL_USERS:-${NAS_HERMES_GATEWAY_ALLOW_ALL_USERS:-${HERMES_DEFAULT_GATEWAY_ALLOW_ALL_USERS}}}"
+  export HERMES_DEFAULT_SEARCH_ENGINE_URL="${HERMES_DEFAULT_SEARCH_ENGINE_URL:-${NAS_HERMES_DEFAULT_SEARCH_ENGINE_URL:-${HERMES_BUILTIN_DEFAULT_SEARCH_ENGINE_URL}}}"
+  hermes_resolve_gateway_secret
+}
+
 hermes_schedule_nas_backend_gateway_env_refresh() {
   hermes_resolve_gateway_secret
   if ! command -v systemd-run >/dev/null 2>&1; then
@@ -285,6 +319,7 @@ hermes_write_runtime_env_file() {
   tmp="$(mktemp)"
   {
     printf 'GATEWAY_DEVICE_PROXY_SHARED_SECRET=%s\n' "${GATEWAY_DEVICE_PROXY_SHARED_SECRET}"
+    printf 'GATEWAY_ALLOW_ALL_USERS=%s\n' "${GATEWAY_ALLOW_ALL_USERS}"
     printf 'HERMES_DEFAULT_SEARCH_ENGINE_URL=%s\n' "${HERMES_DEFAULT_SEARCH_ENGINE_URL}"
   } >"${tmp}"
   install -m 0600 "${tmp}" "${env_path}"
@@ -627,6 +662,27 @@ hermes_sync_bundled_plugins() {
   done
 }
 
+hermes_migrate_legacy_data_root() {
+  local legacy_path="$1"
+  local target_path="$2"
+
+  [[ -d "${legacy_path}" ]] || return 0
+  [[ "${legacy_path}" != "${target_path}" ]] || return 0
+  hermes_directory_has_entries "${legacy_path}" || return 0
+  if hermes_directory_has_entries "${target_path}"; then
+    hermes_warn "legacy Hermes data root still exists at ${legacy_path}; target data root already has content at ${target_path}"
+    return 0
+  fi
+
+  mkdir -p "$(dirname "${target_path}")"
+  if [[ -d "${target_path}" ]]; then
+    rmdir "${target_path}" 2>/dev/null || true
+  fi
+  mv "${legacy_path}" "${target_path}" \
+    || hermes_die "failed to migrate legacy Hermes data root from ${legacy_path} to ${target_path}"
+  hermes_log "migrated legacy Hermes data root to ${target_path}"
+}
+
 hermes_resolve_runtime_env() {
   hermes_load_nas_env
   local state_dir="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
@@ -637,6 +693,7 @@ hermes_resolve_runtime_env() {
     [[ -n "${NAS_AI_WORKSPACE_REL:-}" ]] || hermes_die "NAS_AI_WORKSPACE_REL is required when NAS_AI_WORKSPACE_ROOT_HOST is absent"
     workspace_root="${host_mount_root}/${NAS_AI_WORKSPACE_REL}"
   fi
+  local workspace_runtime_root="${workspace_root}/agent/hermes-runtime"
   export HERMES_AGENT_IMAGE="${HERMES_AGENT_IMAGE:-${NAS_HERMES_AGENT_IMAGE:-${HERMES_DEFAULT_IMAGE}}}"
   export HERMES_AGENT_HOST_PORT="${HERMES_AGENT_HOST_PORT:-${NAS_HERMES_AGENT_HOST_PORT:-${HERMES_DEFAULT_HOST_PORT}}}"
   export HERMES_WEB_HOST_PORT="${HERMES_WEB_HOST_PORT:-${NAS_HERMES_WEB_HOST_PORT:-${HERMES_DEFAULT_WEB_HOST_PORT}}}"
@@ -649,12 +706,17 @@ hermes_resolve_runtime_env() {
   export HERMES_OPENAI_BASE_URL="${HERMES_OPENAI_BASE_URL:-${NAS_HERMES_UPSTREAM_OPENAI_BASE_URL:-http://nas-ai-gateway-proxy:8644/v1}}"
   export HERMES_OPENAI_API_BASE_URL="${HERMES_OPENAI_API_BASE_URL:-${HERMES_OPENAI_BASE_URL}}"
   export HERMES_OPENAI_API_KEY="${HERMES_OPENAI_API_KEY:-${NAS_HERMES_UPSTREAM_OPENAI_API_KEY:-${HERMES_DEFAULT_OPENAI_API_KEY}}}"
-  export HERMES_DEFAULT_SEARCH_ENGINE_URL="${HERMES_DEFAULT_SEARCH_ENGINE_URL:-${NAS_HERMES_DEFAULT_SEARCH_ENGINE_URL:-https://www.baidu.com/s?wd=}}"
-  hermes_resolve_gateway_secret
+  hermes_resolve_gateway_runtime_env
   hermes_write_runtime_env_file "${state_dir}"
-  export HERMES_AGENT_DATA_HOST="${HERMES_AGENT_DATA_HOST:-${workspace_root}/agent/hermes-runtime}"
-  export HERMES_AGENT_WORKSPACE_HOST="${HERMES_AGENT_WORKSPACE_HOST:-${HERMES_AGENT_DATA_HOST}/workspace}"
+  local default_data_host="${workspace_runtime_root}/${HERMES_RUNTIME_DATA_DIR_NAME}"
+  if [[ -z "${HERMES_AGENT_DATA_HOST:-}" ]]; then
+    hermes_migrate_legacy_data_root "${state_dir}/${HERMES_RUNTIME_DATA_DIR_NAME}" "${default_data_host}"
+  fi
+  export HERMES_AGENT_DATA_HOST="${HERMES_AGENT_DATA_HOST:-${default_data_host}}"
+  export HERMES_AGENT_WORKSPACE_HOST="${HERMES_AGENT_WORKSPACE_HOST:-${workspace_runtime_root}/${HERMES_RUNTIME_WORKSPACE_DIR_NAME}}"
   export NAS_RUN_HOST="${NAS_RUN_HOST:-${NAS_RUN_DIR:-/run/nas}}"
+  hermes_assert_runtime_data_path_healthy "${HERMES_AGENT_DATA_HOST}" "Hermes data root"
+  hermes_assert_runtime_data_path_healthy "${HERMES_AGENT_WORKSPACE_HOST}" "Hermes workspace root"
   hermes_resolve_network_env
   hermes_write_model_config
   hermes_sync_bundled_plugins
@@ -806,6 +868,7 @@ hermes_reconcile_runtime_container_env() {
     hermes-agent-runtime \
     nas-hermes-agent-runtime \
     "API_SERVER_KEY=${HERMES_AGENT_API_KEY}" \
+    "GATEWAY_ALLOW_ALL_USERS=${GATEWAY_ALLOW_ALL_USERS}" \
     "HERMES_DEFAULT_SEARCH_ENGINE_URL=${HERMES_DEFAULT_SEARCH_ENGINE_URL}" \
     "OPENAI_BASE_URL=${HERMES_OPENAI_BASE_URL}" \
     "OPENAI_API_KEY=${HERMES_OPENAI_API_KEY}"
@@ -815,6 +878,7 @@ hermes_reconcile_runtime_container_env() {
     hermes-api-adapter \
     nas-hermes-api-adapter \
     "API_SERVER_KEY=${HERMES_AGENT_API_KEY}" \
+    "GATEWAY_ALLOW_ALL_USERS=${GATEWAY_ALLOW_ALL_USERS}" \
     "GATEWAY_DEVICE_PROXY_SHARED_SECRET=${GATEWAY_DEVICE_PROXY_SHARED_SECRET}" \
     "HERMES_DEFAULT_SEARCH_ENGINE_URL=${HERMES_DEFAULT_SEARCH_ENGINE_URL}" \
     "OPENAI_BASE_URL=${HERMES_OPENAI_BASE_URL}" \

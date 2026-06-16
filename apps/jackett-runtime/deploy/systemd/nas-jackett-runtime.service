@@ -10,6 +10,8 @@ RemainAfterExit=yes
 WorkingDirectory=/opt/nas-stack/apps/jackett-runtime
 ExecStart=/opt/nas-stack/apps/jackett-runtime/scripts/start-runtime.sh
 ExecStop=/opt/nas-stack/apps/jackett-runtime/scripts/stop-runtime.sh
+Restart=on-failure
+RestartSec=10s
 TimeoutStartSec=0
 TimeoutStopSec=120
 

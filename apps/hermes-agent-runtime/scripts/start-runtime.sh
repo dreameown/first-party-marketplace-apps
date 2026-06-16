@@ -6,7 +6,6 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/hermes-runtime-common.sh"
 
 hermes_resolve_runtime_env
-mkdir -p "${HERMES_AGENT_DATA_HOST}" "${HERMES_AGENT_WORKSPACE_HOST}"
 hermes_ensure_runtime_permissions \
   "${HERMES_AGENT_UID}" \
   "${HERMES_AGENT_GID}" \

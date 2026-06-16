@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import base64
+import errno
 import hmac
 import hashlib
 import os
@@ -211,6 +212,10 @@ class RuntimeBusyError(RuntimeError):
     pass
 
 
+class RuntimeDataMountError(RuntimeError):
+    pass
+
+
 class RuntimeDrainScope:
     NONE = 0
     OWNER = 1
@@ -299,6 +304,36 @@ def base_hermes_home() -> Path:
 
 def adapter_session_home_root() -> Path:
     return base_hermes_home() / "adapter-session-homes"
+
+
+def is_transport_endpoint_error(exc: BaseException) -> bool:
+    if isinstance(exc, OSError) and exc.errno == errno.ENOTCONN:
+        return True
+    return "Transport endpoint is not connected" in str(exc)
+
+
+def assert_hermes_home_available(request_id: str = "") -> None:
+    home = base_hermes_home()
+    probe = home / f".adapter-data-healthcheck.{os.getpid()}"
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        home.stat()
+        probe.write_text("ok\n", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+    except OSError as exc:
+        try:
+            probe.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if is_transport_endpoint_error(exc):
+            log_adapter(
+                "hermes_data_mount_unavailable",
+                request_id=request_id,
+                path=str(home),
+                errno=errno.ENOTCONN,
+            )
+            raise RuntimeDataMountError("DATA_MOUNT_UNAVAILABLE") from exc
+        raise
 
 
 def adapter_acp_home_root() -> Path:
@@ -438,9 +473,15 @@ def persistent_acp_home(owner_id: str, session_id: str = "") -> Path:
 def persistent_hermes_home(owner_id: str, session_id: str) -> Path:
     home = adapter_session_home_root() / owner_id / session_id
     marker = home / ".adapter-home-ready"
-    if not marker.exists():
-        copy_home_seed(base_hermes_home(), home)
-        marker.write_text(str(int(time.time())), encoding="utf-8")
+    try:
+        if not marker.exists():
+            copy_home_seed(base_hermes_home(), home)
+            marker.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError as exc:
+        if is_transport_endpoint_error(exc):
+            log_adapter("hermes_data_mount_unavailable", path=str(home), errno=errno.ENOTCONN)
+            raise RuntimeDataMountError("DATA_MOUNT_UNAVAILABLE") from exc
+        raise
     return home
 
 
@@ -2778,6 +2819,7 @@ def prepare_chat_execution(payload: dict[str, Any], headers: Any) -> dict[str, A
     reset = should_reset_session(payload, headers)
     bridge_ttl_seconds = HERMES_COMMAND_TIMEOUT_SECONDS + BRIDGE_CONTEXT_TTL_SECONDS
     request_id = create_bridge_context(headers, ttl_seconds=bridge_ttl_seconds)
+    assert_hermes_home_available(request_id)
     if reset and session_id:
         reset_session_home(owner_id, session_id)
     effective_messages = compose_effective_messages(owner_id, session_id, incoming_messages, reset)
@@ -2864,6 +2906,15 @@ def execute_chat_run(run_id: str, execution: dict[str, Any]) -> None:
             "error": str(exc),
         })
         log_adapter("chat_run_busy", run_id=run_id, request_id=request_id)
+    except RuntimeDataMountError as exc:
+        if chat_run_is_cancelled(run_id):
+            return
+        update_chat_run(run_id, {
+            "status": ChatRunStatus.FAILED,
+            "errorKind": ChatRunErrorKind.UPSTREAM,
+            "error": str(exc),
+        })
+        log_adapter("chat_run_data_mount_unavailable", run_id=run_id, request_id=request_id)
     except Exception as exc:
         if chat_run_is_cancelled(run_id):
             return
@@ -3014,6 +3065,12 @@ class HermesApiHandler(BaseHTTPRequestHandler):
         except RuntimeBusyError as exc:
             self.write_json(
                 HTTPStatus.TOO_MANY_REQUESTS,
+                response_payload(AdapterStatus.UPSTREAM_ERROR, str(exc)),
+            )
+            return
+        except RuntimeDataMountError as exc:
+            self.write_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
                 response_payload(AdapterStatus.UPSTREAM_ERROR, str(exc)),
             )
             return

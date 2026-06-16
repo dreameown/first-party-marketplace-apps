@@ -33,7 +33,7 @@ tmp="$(mktemp)"
 trap 'rm -f "${tmp}"' EXIT
 hermes_load_nas_env
 STATE_DIR="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
-hermes_resolve_gateway_secret
+hermes_resolve_gateway_runtime_env
 hermes_write_runtime_env_file "${STATE_DIR}"
 hermes_schedule_nas_backend_gateway_env_refresh
 sed -e "s|/opt/nas-stack/apps/hermes-agent-runtime|${INSTALL_ROOT}|g" \
