@@ -93,6 +93,6 @@ with open(sys.argv[1], "r", encoding="utf-8") as handle:
 PY
 )"
 
-docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" up -d --remove-orphans
+docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" up -d --remove-orphans --force-recreate jackett jackett-adapter
 write_running_state
 echo "[jackett-runtime] started"

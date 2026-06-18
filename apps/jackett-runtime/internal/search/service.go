@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"nas-jackett-runtime/internal/appconfig"
@@ -40,7 +41,7 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 		if len(items) >= limit {
 			break
 		}
-		item := mapResult(row)
+		item := s.mapResult(row)
 		if item.Title == "" || item.SourceURI == "" {
 			continue
 		}
@@ -62,10 +63,11 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	}, nil
 }
 
-func mapResult(row jackettapi.Result) Item {
+func (s *Service) mapResult(row jackettapi.Result) Item {
 	sourceURI := strings.TrimSpace(row.MagnetUri)
+	link := normalizeTorrentDownloadURL(row.Link, s.cfg.JackettBaseURL, s.cfg.TorrentDownloadBaseURL)
 	if sourceURI == "" {
-		sourceURI = strings.TrimSpace(row.Link)
+		sourceURI = link
 	}
 	id := strings.TrimSpace(row.Guid)
 	if id == "" {
@@ -81,10 +83,50 @@ func mapResult(row jackettapi.Result) Item {
 		Indexer:     strings.TrimSpace(row.Tracker),
 		Category:    strings.TrimSpace(row.CategoryDesc),
 		Magnet:      strings.TrimSpace(row.MagnetUri),
-		Link:        strings.TrimSpace(row.Link),
+		Link:        link,
 		PublishDate: strings.TrimSpace(row.PublishDate),
 		SourceURI:   sourceURI,
 	}
+}
+
+func normalizeTorrentDownloadURL(rawLink, internalBaseURL, publicBaseURL string) string {
+	link := strings.TrimSpace(rawLink)
+	if link == "" {
+		return ""
+	}
+	parsedLink, err := url.Parse(link)
+	if err != nil || parsedLink.Scheme == "" || parsedLink.Host == "" {
+		return link
+	}
+	parsedInternal, err := url.Parse(strings.TrimSpace(internalBaseURL))
+	if err != nil || parsedInternal.Scheme == "" || parsedInternal.Host == "" {
+		return link
+	}
+	if !sameURLHost(parsedLink, parsedInternal) {
+		return link
+	}
+	parsedPublic, err := url.Parse(strings.TrimRight(strings.TrimSpace(publicBaseURL), "/"))
+	if err != nil || parsedPublic.Scheme == "" || parsedPublic.Host == "" {
+		return link
+	}
+	internalPath := strings.TrimRight(parsedInternal.EscapedPath(), "/")
+	linkPath := parsedLink.EscapedPath()
+	if internalPath != "" && linkPath != internalPath && !strings.HasPrefix(linkPath, internalPath+"/") {
+		return link
+	}
+	publicPath := strings.TrimRight(parsedPublic.EscapedPath(), "/")
+	suffix := strings.TrimPrefix(linkPath, internalPath)
+	if suffix == "" {
+		suffix = "/"
+	}
+	parsedPublic.Path = publicPath + suffix
+	parsedPublic.RawQuery = parsedLink.RawQuery
+	parsedPublic.Fragment = parsedLink.Fragment
+	return parsedPublic.String()
+}
+
+func sameURLHost(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 func humanSize(bytes int64) string {

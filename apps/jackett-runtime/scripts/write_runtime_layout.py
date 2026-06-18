@@ -99,17 +99,32 @@ def join_url_path(base_url: str, path: str) -> str:
     return f"{base_url.rstrip('/')}{normalized_path}" if normalized_path else base_url.rstrip("/")
 
 
-def jackett_server_config(api_key: str, port: int, base_path: str) -> dict:
-    config = {
+def jackett_server_config(existing: dict, api_key: str, port: int, base_path: str) -> dict:
+    config = dict(existing)
+    config.update({
         "Port": port,
         "AllowExternal": True,
         "APIKey": api_key,
-        "AdminPassword": "",
-        "InstanceId": str(uuid.uuid4()),
-    }
+    })
+    if "AdminPassword" not in config:
+        config["AdminPassword"] = ""
+    if not str(config.get("InstanceId") or "").strip():
+        config["InstanceId"] = str(uuid.uuid4())
     if base_path:
         config["BasePathOverride"] = base_path
+    else:
+        config.pop("BasePathOverride", None)
     return config
+
+
+def resolve_jackett_api_key(config_file: Path) -> tuple[str, dict]:
+    if not config_file.is_file():
+        return str(uuid.uuid4()), {}
+    existing = load_json(config_file)
+    current_key = str(existing.get("APIKey") or "").strip()
+    if current_key:
+        return current_key, existing
+    return str(uuid.uuid4()), existing
 
 
 def split_platform(raw: object) -> tuple[str, str]:
@@ -190,21 +205,15 @@ def main() -> int:
     jackett_config_dir = state_root / "jackett" / "config"
     jackett_data_dir = state_root / "jackett" / "data"
     jackett_config_file = jackett_config_dir / "Jackett" / "ServerConfig.json"
+    adapter_jackett_config_dir = "/jackett-config"
+    adapter_jackett_config_file = f"{adapter_jackett_config_dir}/Jackett/ServerConfig.json"
     compose_output_path = install_root / "generated" / "docker-compose.yml"
-    api_key = str(uuid.uuid4())
-    if args.preserve_api_key:
-        if not jackett_config_file.is_file():
-            raise FileNotFoundError(f"missing jackett config for preserve: {jackett_config_file}")
-        existing = load_json(jackett_config_file)
-        current_key = str(existing.get("APIKey") or "").strip()
-        if not current_key:
-            raise ValueError(f"jackett config missing APIKey: {jackett_config_file}")
-        api_key = current_key
+    api_key, existing_jackett_config = resolve_jackett_api_key(jackett_config_file)
 
     public_base_path = normalize_base_path(defaults.get("public_base_path"))
     write_json(
         jackett_config_file,
-        jackett_server_config(api_key, int(defaults["jackett_admin_port"]), public_base_path),
+        jackett_server_config(existing_jackett_config, api_key, int(defaults["jackett_admin_port"]), public_base_path),
     )
 
     adapter_runtime = {
@@ -212,7 +221,8 @@ def main() -> int:
         "socket_path": "/run/nas/jackett/runtime.sock",
         "registry_socket_path": "/run/nas/service-registry.sock",
         "jackett_base_url": join_url_path("http://jackett:9117", public_base_path),
-        "jackett_api_key": api_key,
+        "jackett_config_file": adapter_jackett_config_file,
+        "torrent_download_base_url": join_url_path(f"http://{defaults['edge_proxy_service_key']}", public_base_path),
         "indexer_id": "all",
         "search_limit": 20,
         "bubble_template_id": "bt-search.results.v1",
@@ -230,6 +240,7 @@ def main() -> int:
         "runtime_image_aliases": runtime_image_aliases(defaults),
         "adapter_config_file": str(adapter_config_file),
         "jackett_config_dir": str(jackett_config_dir),
+        "adapter_jackett_config_dir": adapter_jackett_config_dir,
         "jackett_data_dir": str(jackett_data_dir),
         "nas_run_dir": "/run/nas",
         "jackett_admin_port": defaults["jackett_admin_port"],

@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "download",
   "icon": "search",
-  "version": "202606.12",
+  "version": "202606.14",
   "size": "Jackett + adapter",
   "isOfficial": true,
   "publisher": "NAS Download System",
@@ -38,9 +38,9 @@
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.12.tar.gz",
+    "installerPackageUrl": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.14.tar.gz",
     "installerPackageSha256": "",
-    "installerPackageVersion": "202606.12",
+    "installerPackageVersion": "202606.14",
     "installerPackageArchiveType": 1,
     "idleStopSeconds": 900,
     "sourceProfiles": {
@@ -61,11 +61,11 @@
       "type": "installer_package",
       "componentId": "net.jackett",
       "platform": "linux",
-      "url": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.12.tar.gz",
+      "url": "https://installer.nexusgen.net/jackett-runtime/jackett-runtime_202606.14.tar.gz",
       "sha256": "",
       "required": true,
       "metadata": {
-        "version": "202606.12",
+        "version": "202606.14",
         "archiveType": 1
       }
     },

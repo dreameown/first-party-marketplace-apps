@@ -50,6 +50,7 @@ def render(layout: dict) -> str:
         "jackett_image",
         "adapter_config_file",
         "jackett_config_dir",
+        "adapter_jackett_config_dir",
         "jackett_data_dir",
         "nas_run_dir",
         "jackett_admin_port",
@@ -93,6 +94,10 @@ def render(layout: dict) -> str:
       - type: bind
         source: {layout["adapter_config_file"]}
         target: /config/runtime.json
+        read_only: true
+      - type: bind
+        source: {layout["jackett_config_dir"]}
+        target: {layout["adapter_jackett_config_dir"]}
         read_only: true
       - type: bind
         source: {layout["nas_run_dir"]}

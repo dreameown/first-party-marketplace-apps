@@ -13,9 +13,9 @@ import (
 )
 
 type Client struct {
-	baseURL string
-	apiKey  string
-	http    *http.Client
+	baseURL    string
+	apiKeyFunc func() (string, error)
+	http       *http.Client
 }
 
 type HTTPStatusError struct {
@@ -27,22 +27,33 @@ func (e HTTPStatusError) Error() string {
 	return fmt.Sprintf("jackett api failed: status=%d body=%s", e.StatusCode, e.Body)
 }
 
-func NewClient(baseURL, apiKey string) (*Client, error) {
+func NewClient(baseURL string, apiKeyFunc func() (string, error)) (*Client, error) {
 	trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	trimmedKey := strings.TrimSpace(apiKey)
 	if trimmedBase == "" {
 		return nil, errors.New("jackett base url is empty")
 	}
-	if trimmedKey == "" {
-		return nil, errors.New("jackett api key is empty")
+	if apiKeyFunc == nil {
+		return nil, errors.New("jackett api key provider is empty")
 	}
 	return &Client{
-		baseURL: trimmedBase,
-		apiKey:  trimmedKey,
+		baseURL:    trimmedBase,
+		apiKeyFunc: apiKeyFunc,
 		http: &http.Client{
 			Timeout: 30 * time.Second,
 		},
 	}, nil
+}
+
+func (c *Client) apiKey() (string, error) {
+	key, err := c.apiKeyFunc()
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
+		return "", errors.New("jackett api key is empty")
+	}
+	return trimmed, nil
 }
 
 func (c *Client) Search(ctx context.Context, indexerID, query string) (SearchResponse, error) {
@@ -59,8 +70,12 @@ func (c *Client) Search(ctx context.Context, indexerID, query string) (SearchRes
 	if err != nil {
 		return SearchResponse{}, err
 	}
+	apiKey, err := c.apiKey()
+	if err != nil {
+		return SearchResponse{}, err
+	}
 	params := url.Values{}
-	params.Set("apikey", c.apiKey)
+	params.Set("apikey", apiKey)
 	params.Set("Query", q)
 	requestURL.RawQuery = params.Encode()
 
@@ -93,8 +108,12 @@ func (c *Client) Indexers(ctx context.Context) ([]Indexer, error) {
 	if err != nil {
 		return nil, err
 	}
+	apiKey, err := c.apiKey()
+	if err != nil {
+		return nil, err
+	}
 	params := url.Values{}
-	params.Set("apikey", c.apiKey)
+	params.Set("apikey", apiKey)
 	requestURL.RawQuery = params.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
