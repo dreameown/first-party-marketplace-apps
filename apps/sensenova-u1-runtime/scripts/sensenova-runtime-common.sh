@@ -126,7 +126,9 @@ PY
 
 sensenova_apply_nas_config() {
   local exports
-  exports="$(sensenova_read_nas_config_exports)"
+  if ! exports="$(sensenova_read_nas_config_exports)"; then
+    return 1
+  fi
   if [[ -n "${exports}" ]]; then
     eval "${exports}"
   fi
@@ -274,6 +276,66 @@ sensenova_resolve_paths() {
   export SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-}"
   export SENSENOVA_U1_PIP_INDEX_URL="${NAS_SENSENOVA_U1_PIP_INDEX_URL:-}"
   export SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-}"
+}
+
+sensenova_prepare_compose_env() {
+  sensenova_apply_nas_config
+  sensenova_apply_source_defaults
+  sensenova_resolve_paths
+  sensenova_export_compose_env
+}
+
+sensenova_try_prepare_compose_env() {
+  local config_socket="${NAS_CONFIG_SOCKET:-${NAS_RUN_DIR:-/run/nas}/nas-config.sock}"
+  [[ -S "${config_socket}" ]] || return 1
+  sensenova_apply_nas_config || return 1
+  sensenova_apply_source_defaults || return 1
+
+  local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
+  local models_host_dir="${NAS_AI_MODEL_ROOT_HOST:-${NAS_AI_MODEL_DIR:-}}"
+  local workspace_host_dir="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
+  if [[ -z "${models_host_dir}" && ( -z "${host_mount_root}" || -z "${NAS_AI_MODELS_REL:-}" ) ]]; then
+    return 1
+  fi
+  if [[ -z "${workspace_host_dir}" && ( -z "${host_mount_root}" || -z "${NAS_AI_WORKSPACE_REL:-}" ) ]]; then
+    return 1
+  fi
+
+  sensenova_resolve_paths || return 1
+  sensenova_export_compose_env
+}
+
+sensenova_export_compose_env() {
+  export SENSENOVA_U1_CONFIG_HOST
+  export SENSENOVA_U1_MODEL_ROOT_HOST
+  export SENSENOVA_U1_WORKSPACE_HOST
+  export SENSENOVA_U1_SOURCE_HOST
+  export SENSENOVA_U1_IMAGE
+  export SENSENOVA_U1_DRI_CARD_GID="${SENSENOVA_U1_DRI_CARD_GID:-44}"
+  export SENSENOVA_U1_DRI_RENDER_GID="${SENSENOVA_U1_DRI_RENDER_GID:-992}"
+  export NAS_AI_TORCH_ROCM_IMAGE
+  export SENSENOVA_U1_DOCKER_IMAGE_PREFIX
+  export SENSENOVA_U1_ROCM_RUNTIME_IMAGE
+  export SENSENOVA_U1_GO_BUILD_IMAGE
+  export SENSENOVA_U1_PIP_INDEX_URL
+  export SENSENOVA_U1_TORCH_ROCM_INDEX_URL
+}
+
+sensenova_export_compose_stop_fallback_env() {
+  local fallback_root="/tmp/nas-sensenova-u1-runtime-stop"
+  export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_CONFIG_HOST:-${fallback_root}/runtime.json}"
+  export SENSENOVA_U1_MODEL_ROOT_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST:-${fallback_root}/models}"
+  export SENSENOVA_U1_WORKSPACE_HOST="${SENSENOVA_U1_WORKSPACE_HOST:-${fallback_root}/workspace}"
+  export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_SOURCE_HOST:-${fallback_root}/source}"
+  export SENSENOVA_U1_IMAGE="${SENSENOVA_U1_IMAGE:-${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}}"
+  export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}"
+  export SENSENOVA_U1_DRI_CARD_GID="${SENSENOVA_U1_DRI_CARD_GID:-44}"
+  export SENSENOVA_U1_DRI_RENDER_GID="${SENSENOVA_U1_DRI_RENDER_GID:-992}"
+  export SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-}"
+  export SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-}"
+  export SENSENOVA_U1_GO_BUILD_IMAGE="${SENSENOVA_U1_GO_BUILD_IMAGE:-}"
+  export SENSENOVA_U1_PIP_INDEX_URL="${SENSENOVA_U1_PIP_INDEX_URL:-}"
+  export SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-}"
 }
 
 sensenova_detect_dri_gid() {
