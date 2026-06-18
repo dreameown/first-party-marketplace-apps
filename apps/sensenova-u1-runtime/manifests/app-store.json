@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "ai",
   "icon": "sparkles",
-  "version": "202606.10",
+  "version": "202606.11",
   "size": "ROCm/Torch layered runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
@@ -27,9 +27,9 @@
     "continueScript": "scripts/continue-install.sh",
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.10.tar.gz",
+    "installerPackageUrl": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.11.tar.gz",
     "installerPackageSha256": "5b62ac057f35aae2ebecb9e3eb6502fe2ddad6c8286ba4e85a9fe342e8db729d",
-    "installerPackageVersion": "202606.10",
+    "installerPackageVersion": "202606.11",
     "installerPackageArchiveType": 1,
     "idleStopSeconds": 1500,
     "sourceProfiles": {
@@ -59,11 +59,11 @@
       "type": "installer_package",
       "componentId": "ai.sensenova-u1",
       "platform": "linux",
-      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.10.tar.gz",
+      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.11.tar.gz",
       "sha256": "5b62ac057f35aae2ebecb9e3eb6502fe2ddad6c8286ba4e85a9fe342e8db729d",
       "required": true,
       "metadata": {
-        "version": "202606.10",
+        "version": "202606.11",
         "archiveType": 1
       }
     },

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260618.4"
+HERMES_PACKAGE_VERSION="20260618.6"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -82,15 +82,6 @@ hermes_directory_has_entries() {
 hermes_assert_runtime_data_path_healthy() {
   local path="$1"
   local label="$2"
-  local parent
-  parent="$(dirname "${path}")"
-
-  if [[ ! -d "${parent}" ]]; then
-    hermes_die "${label} parent is missing: ${parent}"
-  fi
-  if ! timeout 5s stat "${parent}" >/dev/null 2>&1; then
-    hermes_die "${label} parent is not accessible: ${parent} (DATA_MOUNT_UNAVAILABLE)"
-  fi
 
   mkdir -p "${path}" || hermes_die "${label} cannot be created: ${path} (DATA_MOUNT_UNAVAILABLE)"
   if ! timeout 5s stat "${path}" >/dev/null 2>&1; then
@@ -687,14 +678,8 @@ hermes_resolve_runtime_env() {
   hermes_load_nas_env
   local state_dir="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
   local runtime_state_root="${NAS_STATE_DIR:-/var/lib/nas}/apps/hermes-agent-runtime"
-  local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
-  local workspace_root="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
-  if [[ -z "${workspace_root}" ]]; then
-    [[ -n "${host_mount_root}" ]] || hermes_die "NAS_WEED_MOUNT_HOST is required when NAS_AI_WORKSPACE_ROOT_HOST is absent"
-    [[ -n "${NAS_AI_WORKSPACE_REL:-}" ]] || hermes_die "NAS_AI_WORKSPACE_REL is required when NAS_AI_WORKSPACE_ROOT_HOST is absent"
-    workspace_root="${host_mount_root}/${NAS_AI_WORKSPACE_REL}"
-  fi
-  local workspace_runtime_root="${workspace_root}/agent/hermes-runtime"
+  local workspace_root="${NAS_STATE_DIR:-/var/lib/nas}/workspaces"
+  local workspace_runtime_root="${workspace_root}/system/hermes-runtime"
   export HERMES_AGENT_IMAGE="${HERMES_AGENT_IMAGE:-${NAS_HERMES_AGENT_IMAGE:-${HERMES_DEFAULT_IMAGE}}}"
   export HERMES_AGENT_HOST_PORT="${HERMES_AGENT_HOST_PORT:-${NAS_HERMES_AGENT_HOST_PORT:-${HERMES_DEFAULT_HOST_PORT}}}"
   export HERMES_WEB_HOST_PORT="${HERMES_WEB_HOST_PORT:-${NAS_HERMES_WEB_HOST_PORT:-${HERMES_DEFAULT_WEB_HOST_PORT}}}"

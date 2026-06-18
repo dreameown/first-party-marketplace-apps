@@ -42,24 +42,29 @@ Marketplace 应用必须把路径按数据性质分层管理，不能把运行�
 | --- | --- | --- | --- |
 | installer state | `${NAS_STATE_DIR}/app-installers/<app-id>` | 不直接挂载，安装脚本读写 | 应用商店安装状态、进度、API key、runtime env、edge proxy fragment 等小型系统状态。 |
 | runtime state | `${NAS_STATE_DIR}/apps/<app-id>` | `/opt/data`、`/state` 或应用自定义 state mount | SQLite、WAL、锁文件、session、插件安装目录、运行配置、任务队列、健康状态、日志索引等核心运行数据。 |
-| workspace output | `${NAS_AI_WORKSPACE_ROOT_HOST}/<domain>/<app-id>` 或 `${NAS_WEED_MOUNT_HOST}/${NAS_AI_WORKSPACE_REL}/<domain>/<app-id>` | `/workspace` | 生成产物、临时工作文件、可被 NexusGen 导入为 artifact draft 的文件。 |
+| runtime workspace | `${NAS_DOCKER_WORKSPACE_ROOT}/system/<app-id>` | `/workspace` | 长期运行容器的任务工作区、生成中间文件、可被 NexusGen 导入为 artifact draft 的临时产物。默认必须在系统盘本地目录。 |
 | model / large asset | `${NAS_AI_MODEL_ROOT_HOST}/system/<app-id>` 或 `${NAS_WEED_MOUNT_HOST}/${NAS_AI_MODELS_REL}/system/<app-id>` | `/models`、只读 runtime source mount | 模型权重、runtime source、离线镜像相关大文件。 |
 
 `NAS_STATE_DIR` 默认为 `/var/lib/nas`，属于系统盘用户数据目录。应用不得把 runtime state 默认放到
-SeaweedFS/FUSE、用户文件区、AI workspace 或模型目录下。
+SeaweedFS/FUSE、用户文件区、AI workspace 或模型目录下。`NAS_DOCKER_WORKSPACE_ROOT` 默认为
+`/var/lib/nas/workspaces`，用于容器可写工作区；它不是用户文件区，最终保存到用户空间时必须通过
+NexusGen artifact/file-gateway 流程。
 
 ### 必须遵守
 
 - SQLite、WAL、BoltDB、LevelDB、锁文件、session home、插件目录、长期配置和任务队列必须放在 runtime state。
 - Docker compose 中的核心状态挂载必须来自 `${NAS_STATE_DIR}/apps/<app-id>` 派生路径。
-- `/workspace` 只用于任务工作区和用户可见产物，产物保存仍必须通过 NexusGen artifact/file gateway 流程。
+- `/workspace` 必须来自 `${NAS_DOCKER_WORKSPACE_ROOT}` 派生路径；禁止默认 bind SeaweedFS/FUSE 子目录。
+- `/workspace` 只用于任务工作区和待交付产物，产物保存仍必须通过 NexusGen artifact/file gateway 流程。
 - 模型和大资源可以放在模型根目录，但运行时不得在模型目录写入任务状态、锁或 session。
 - 安装器状态必须使用数字状态码和明确 JSON 字段，不得通过自由文本判断生命周期。
 - 迁移旧路径时只能做确定性迁移：目标为空才移动旧目录；新旧两边都有内容时必须告警并停止自动合并。
+- 容器 healthcheck 必须验证核心 state 与 `/workspace` 的实际读写能力，不能只检查 HTTP 进程存活。
 
 ### 禁止事项
 
 - 禁止把应用核心状态默认放在 `${NAS_AI_WORKSPACE_ROOT_HOST}` 或 `${NAS_WEED_MOUNT_HOST}` 下。
+- 禁止把长期运行容器的 `/workspace` 默认放在 SeaweedFS/FUSE 或用户文件区下。
 - 禁止用隐藏环境变量把核心状态悄悄切回数据盘。
 - 禁止在代码中 hardcode `/data/tank`、用户目录、SeaweedFS mount 或测试机路径。
 - 禁止为了绕过挂载时序问题增加“失败后随便重试/兜底到另一路径”的救火逻辑。
@@ -75,11 +80,11 @@ volumes:
     source: "${APP_STATE_HOST:?APP_STATE_HOST must be resolved from NAS_STATE_DIR}"
     target: /state
   - type: bind
-    source: "${APP_WORKSPACE_HOST:?APP_WORKSPACE_HOST must be resolved from NAS AI workspace}"
+    source: "${APP_WORKSPACE_HOST:?APP_WORKSPACE_HOST must be resolved from NAS_DOCKER_WORKSPACE_ROOT}"
     target: /workspace
 ```
 
-应用脚本应从 `/etc/nas/nas.env` 或 nas-config 读取 `NAS_STATE_DIR`、`NAS_AI_WORKSPACE_ROOT_HOST`、
+应用脚本应从 `/etc/nas/nas.env` 或 nas-config 读取 `NAS_STATE_DIR`、`NAS_DOCKER_WORKSPACE_ROOT`、
 `NAS_AI_MODEL_ROOT_HOST` 等标准键，然后生成明确的 compose 变量。新增路径变量必须是安装契约的一部分，
 不能作为临时调试开关。
 

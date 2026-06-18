@@ -98,6 +98,12 @@ services:
         source: ./skills
         target: /opt/nas/hermes-app-skills
         read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "python3 - <<'PY'\nimport http.client, os, sys, tempfile\nfor root in ('/workspace', '/opt/data'):\n    try:\n        fd, path = tempfile.mkstemp(prefix='.health-', dir=root)\n        os.write(fd, b'ok')\n        os.close(fd)\n        os.unlink(path)\n    except Exception:\n        sys.exit(1)\ntry:\n    c = http.client.HTTPConnection('127.0.0.1', 8642, timeout=3)\n    c.request('GET', '/health')\n    r = c.getresponse()\n    sys.exit(0 if 200 <= r.status < 500 else 1)\nexcept Exception:\n    sys.exit(1)\nPY"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   hermes-api-adapter:
     image: ${HERMES_AGENT_IMAGE:-nousresearch/hermes-agent:latest}
@@ -180,6 +186,12 @@ services:
         source: ./manifests/app-store.json
         target: /opt/nas/hermes-app-manifest.json
         read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "python3 - <<'PY'\nimport http.client, os, sys, tempfile\nfor root in ('/workspace', '/opt/data'):\n    try:\n        fd, path = tempfile.mkstemp(prefix='.health-', dir=root)\n        os.write(fd, b'ok')\n        os.close(fd)\n        os.unlink(path)\n    except Exception:\n        sys.exit(1)\ntry:\n    c = http.client.HTTPConnection('127.0.0.1', 8642, timeout=3)\n    c.request('GET', '/health')\n    r = c.getresponse()\n    sys.exit(0 if 200 <= r.status < 500 else 1)\nexcept Exception:\n    sys.exit(1)\nPY"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   hermes-web:
     image: nginx:1.27-alpine

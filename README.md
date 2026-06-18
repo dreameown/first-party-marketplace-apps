@@ -6,10 +6,11 @@ Marketplace app packages are installable runtime products. They may extend NAS
 agent capabilities through explicit manifests, but they must not rely on hidden
 skill injection or broad host mounts.
 
-Runtime core state must live under `${NAS_STATE_DIR}/apps/<app-id>` by default.
-The NAS data disk and AI workspace are for generated artifacts, task workspace
-files, models, and other large assets, not SQLite/WAL databases, locks, sessions,
-plugins, or lifecycle state. See
+Runtime core state must live under `${NAS_STATE_DIR}/apps/<app-id>` by default,
+and long-running container workspaces must default to `${NAS_DOCKER_WORKSPACE_ROOT}`.
+The NAS data disk is for user files and model/large asset storage, not SQLite/WAL
+databases, locks, sessions, plugins, lifecycle state, or long-lived bind-mounted
+task workspaces. See
 [APP_ENVIRONMENT_CONTRACT.md#路径管理契约](docs/APP_ENVIRONMENT_CONTRACT.md#路径管理契约).
 
 ## Layout

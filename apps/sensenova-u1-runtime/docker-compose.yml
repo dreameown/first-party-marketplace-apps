@@ -61,7 +61,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "python3 - <<'PY'\nimport http.client, socket, sys\nsock='/run/nas/sensenova-u1/runtime.sock'\nclass U(http.client.HTTPConnection):\n def connect(self):\n  s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sock); self.sock=s\nc=U('unix', timeout=3); c.request('GET','/health'); r=c.getresponse(); sys.exit(0 if r.status == 200 else 1)\nPY"]
+      test: ["CMD-SHELL", "python3 - <<'PY'\nimport http.client, os, socket, sys, tempfile\nfor root in ('/workspace', '/state'):\n try:\n  fd, path = tempfile.mkstemp(prefix='.health-', dir=root)\n  os.write(fd, b'ok')\n  os.close(fd)\n  os.unlink(path)\n except Exception:\n  sys.exit(1)\nsock='/run/nas/sensenova-u1/runtime.sock'\nclass U(http.client.HTTPConnection):\n def connect(self):\n  s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sock); self.sock=s\nc=U('unix', timeout=3); c.request('GET','/health'); r=c.getresponse(); sys.exit(0 if r.status == 200 else 1)\nPY"]
       interval: 30s
       timeout: 10s
       retries: 5

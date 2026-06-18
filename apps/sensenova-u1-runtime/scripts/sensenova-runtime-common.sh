@@ -253,7 +253,7 @@ sensenova_apply_source_defaults() {
 sensenova_resolve_paths() {
   local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
   local models_host_dir="${NAS_AI_MODEL_ROOT_HOST:-${NAS_AI_MODEL_DIR:-}}"
-  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-}"
+  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-${NAS_STATE_DIR:-/var/lib/nas}/workspaces}"
   local workspace_host_dir=""
   local state_root="${NAS_STATE_DIR:-/var/lib/nas}/apps/sensenova-u1-runtime"
   if [[ -z "${models_host_dir}" ]]; then
@@ -302,7 +302,7 @@ sensenova_try_prepare_compose_env() {
 
   local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
   local models_host_dir="${NAS_AI_MODEL_ROOT_HOST:-${NAS_AI_MODEL_DIR:-}}"
-  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-}"
+  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-${NAS_STATE_DIR:-/var/lib/nas}/workspaces}"
   local workspace_host_dir="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
   if [[ -z "${models_host_dir}" && ( -z "${host_mount_root}" || -z "${NAS_AI_MODELS_REL:-}" ) ]]; then
     return 1
