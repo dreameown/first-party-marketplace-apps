@@ -2,10 +2,12 @@ package search
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
 
+	jackett_runtime "nas-jackett-runtime"
 	"nas-jackett-runtime/internal/appconfig"
 	"nas-jackett-runtime/internal/jackettapi"
 )
@@ -17,6 +19,10 @@ type Service struct {
 
 func NewService(cfg appconfig.Config, client *jackettapi.Client) *Service {
 	return &Service{cfg: cfg, client: client}
+}
+
+func (s *Service) bubbleTemplate() json.RawMessage {
+	return json.RawMessage(append([]byte(nil), jackett_runtime.BTSearchResultsTemplate...))
 }
 
 func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
@@ -57,6 +63,7 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 		Bubble: Bubble{
 			TemplateID:      s.cfg.BubbleTemplateID,
 			TemplateVersion: s.cfg.BubbleTemplateVersion,
+			Template:        s.bubbleTemplate(),
 			Data:            data,
 		},
 		ModelSummary: summary,
@@ -79,7 +86,8 @@ func (s *Service) mapResult(row jackettapi.Result) Item {
 		Size:        row.Size,
 		SizeLabel:   humanSize(row.Size),
 		Seeders:     row.Seeders,
-		Peers:       row.Peers,
+		Leechers:    row.Peers,
+		Completed:   row.Grabs,
 		Indexer:     strings.TrimSpace(row.Tracker),
 		Category:    strings.TrimSpace(row.CategoryDesc),
 		Magnet:      strings.TrimSpace(row.MagnetUri),

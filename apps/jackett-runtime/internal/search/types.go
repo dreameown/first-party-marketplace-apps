@@ -1,5 +1,7 @@
 package search
 
+import "encoding/json"
+
 type Request struct {
 	Query     string `json:"query"`
 	Limit     int    `json:"limit"`
@@ -7,18 +9,19 @@ type Request struct {
 }
 
 type Item struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Size         int64  `json:"size"`
-	SizeLabel    string `json:"sizeLabel"`
-	Seeders      int    `json:"seeders"`
-	Peers        int    `json:"peers"`
-	Indexer      string `json:"indexer"`
-	Category     string `json:"category"`
-	Magnet       string `json:"magnet"`
-	Link         string `json:"link"`
-	PublishDate  string `json:"publishDate"`
-	SourceURI    string `json:"sourceUri"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Size        int64  `json:"size"`
+	SizeLabel   string `json:"sizeLabel"`
+	Seeders     int    `json:"seeders"`
+	Leechers    int    `json:"leechers"`
+	Completed   int    `json:"completed"`
+	Indexer     string `json:"indexer"`
+	Category    string `json:"category"`
+	Magnet      string `json:"magnet"`
+	Link        string `json:"link"`
+	PublishDate string `json:"publishDate"`
+	SourceURI   string `json:"sourceUri"`
 }
 
 type BubbleData struct {
@@ -28,9 +31,10 @@ type BubbleData struct {
 }
 
 type Bubble struct {
-	TemplateID      string     `json:"templateId"`
-	TemplateVersion int        `json:"templateVersion"`
-	Data            BubbleData `json:"data"`
+	TemplateID      string          `json:"templateId"`
+	TemplateVersion int             `json:"templateVersion"`
+	Template        json.RawMessage `json:"template,omitempty"`
+	Data            BubbleData      `json:"data"`
 }
 
 type Response struct {

@@ -1,39 +1,45 @@
 {
   "id": "bt-search.results.v1",
   "version": 1,
-  "layout": "list",
-  "sections": [
-    {
-      "type": "header",
-      "title": "BT 搜索结果",
-      "subtitle": "{{query}}"
+  "layout": "table",
+  "table": {
+    "source": "items",
+    "viewportWidth": 760,
+    "scrollContentWidth": 980,
+    "fixedActionWidth": 100,
+    "scrollShadowWidth": 18,
+    "rowHeight": 48,
+    "expandedRowHeight": 64,
+    "expandedRowTitleLength": 36,
+    "colors": {
+      "border": "#E9E9F1",
+      "text": "#1E293B",
+      "accent": "#4963F6",
+      "headerBackground": "#E9E9F1",
+      "rowBackground": "#FFFFFF",
+      "scrollShadow": "linear-gradient(90deg, rgba(31, 38, 135, 0) 0%, rgba(31, 38, 135, 0.12) 100%)"
     },
-    {
-      "type": "list",
-      "source": "items",
-      "item": {
-        "type": "row",
-        "primary": "{{title}}",
-        "secondary": "{{sizeLabel}} · {{seeders}} 做种 · {{indexer}}",
-        "badge": "{{category}}",
-        "actions": [
-          {
-            "id": "copy_magnet",
-            "label": "复制磁力",
-            "type": "copy",
-            "value": "{{magnet}}"
-          },
-          {
-            "id": "add_download",
-            "label": "添加下载",
-            "type": "capability.invoke",
-            "capabilityIntent": "download.magnet.add",
-            "args": {
-              "sourceUri": "{{sourceUri}}"
-            }
-          }
-        ]
-      }
+    "columns": [
+      { "key": "indexer", "label": "站点", "width": 150 },
+      { "key": "title", "label": "资源名称", "width": 300, "divider": true, "clampLines": 2 },
+      { "key": "sizeLabel", "label": "大小", "width": 100, "divider": true },
+      { "key": "seeders", "label": "上传数", "width": 90, "divider": true },
+      { "key": "leechers", "label": "下载数", "width": 90, "divider": true },
+      { "key": "completed", "label": "完成数", "width": 90, "divider": true },
+      { "key": "publishDate", "label": "发布时间", "width": 160, "divider": true, "format": "date" }
+    ],
+    "fixedActionColumn": {
+      "label": "操作",
+      "actions": [
+        {
+          "id": "download",
+          "label": "下载",
+          "type": "download.select",
+          "sourceUriFields": ["magnetUri", "downloadUrl"],
+          "indexerField": "indexer",
+          "titleField": "title"
+        }
+      ]
     }
-  ]
+  }
 }
