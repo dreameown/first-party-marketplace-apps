@@ -35,6 +35,9 @@ services:
         source: "${SENSENOVA_U1_WORKSPACE_HOST:?SENSENOVA_U1_WORKSPACE_HOST must be resolved from nas-config}"
         target: /workspace
       - type: bind
+        source: "${SENSENOVA_U1_STATE_HOST:?SENSENOVA_U1_STATE_HOST must be resolved from nas-config}"
+        target: /state
+      - type: bind
         source: "${SENSENOVA_U1_SOURCE_HOST:?SENSENOVA_U1_SOURCE_HOST must point to SenseNova-U1 runtime source}"
         target: /runtime/SenseNova-U1
         read_only: true

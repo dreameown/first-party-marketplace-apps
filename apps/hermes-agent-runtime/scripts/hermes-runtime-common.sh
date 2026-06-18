@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260618.1"
+HERMES_PACKAGE_VERSION="20260618.4"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -686,6 +686,7 @@ hermes_migrate_legacy_data_root() {
 hermes_resolve_runtime_env() {
   hermes_load_nas_env
   local state_dir="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
+  local runtime_state_root="${NAS_STATE_DIR:-/var/lib/nas}/apps/hermes-agent-runtime"
   local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
   local workspace_root="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
   if [[ -z "${workspace_root}" ]]; then
@@ -708,8 +709,9 @@ hermes_resolve_runtime_env() {
   export HERMES_OPENAI_API_KEY="${HERMES_OPENAI_API_KEY:-${NAS_HERMES_UPSTREAM_OPENAI_API_KEY:-${HERMES_DEFAULT_OPENAI_API_KEY}}}"
   hermes_resolve_gateway_runtime_env
   hermes_write_runtime_env_file "${state_dir}"
-  local default_data_host="${workspace_runtime_root}/${HERMES_RUNTIME_DATA_DIR_NAME}"
+  local default_data_host="${runtime_state_root}/${HERMES_RUNTIME_DATA_DIR_NAME}"
   if [[ -z "${HERMES_AGENT_DATA_HOST:-}" ]]; then
+    hermes_migrate_legacy_data_root "${workspace_runtime_root}/${HERMES_RUNTIME_DATA_DIR_NAME}" "${default_data_host}"
     hermes_migrate_legacy_data_root "${state_dir}/${HERMES_RUNTIME_DATA_DIR_NAME}" "${default_data_host}"
   fi
   export HERMES_AGENT_DATA_HOST="${HERMES_AGENT_DATA_HOST:-${default_data_host}}"

@@ -18,7 +18,7 @@ Options:
   --install-root <path>    runtime install root (default: current package)
   --remove-app-root        remove the installed runtime directory after stopping service
   --remove-model-data      remove SenseNova-U1 model/runtime-source data
-  --remove-workspace-data  remove SenseNova-U1 workspace, logs, outputs, and state
+  --remove-workspace-data  remove SenseNova-U1 workspace outputs and runtime state
   --remove-images          remove the app-specific SenseNova-U1 runtime image
   --remove-run-dir         remove the runtime socket directory under /run/nas
   -h, --help               show this help
@@ -75,19 +75,24 @@ deactivate_skill() {
 resolve_runtime_paths() {
   local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
   local models_host_dir="${NAS_AI_MODEL_ROOT_HOST:-${NAS_AI_MODEL_DIR:-}}"
+  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-}"
   local workspace_host_dir="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
+  local state_root="${NAS_STATE_DIR:-/var/lib/nas}/apps/sensenova-u1-runtime"
   if [[ -z "${models_host_dir}" && -n "${host_mount_root}" && -n "${NAS_AI_MODELS_REL:-}" ]]; then
     models_host_dir="${host_mount_root}/${NAS_AI_MODELS_REL}"
   fi
-  if [[ -z "${workspace_host_dir}" && -n "${host_mount_root}" && -n "${NAS_AI_WORKSPACE_REL:-}" ]]; then
+  if [[ -n "${docker_workspace_root}" ]]; then
+    workspace_host_dir="${docker_workspace_root}/system/sensenova-u1"
+  elif [[ -z "${workspace_host_dir}" && -n "${host_mount_root}" && -n "${NAS_AI_WORKSPACE_REL:-}" ]]; then
     workspace_host_dir="${host_mount_root}/${NAS_AI_WORKSPACE_REL}"
   fi
   if [[ -n "${models_host_dir}" ]]; then
     export SENSENOVA_U1_MODEL_ROOT_HOST="${models_host_dir}/system/sensenova-u1"
   fi
   if [[ -n "${workspace_host_dir}" ]]; then
-    export SENSENOVA_U1_WORKSPACE_HOST="${workspace_host_dir}/gpu/sensenova-u1"
+    export SENSENOVA_U1_WORKSPACE_HOST="${workspace_host_dir}/gpu"
   fi
+  export SENSENOVA_U1_STATE_HOST="${state_root}"
   export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}"
 }
 
@@ -127,6 +132,11 @@ fi
 if [[ "${REMOVE_WORKSPACE_DATA}" -eq 1 && -n "${SENSENOVA_U1_WORKSPACE_HOST:-}" ]]; then
   local_workspace_parent="$(dirname "${SENSENOVA_U1_WORKSPACE_HOST}")"
   remove_if_under_known_root "${SENSENOVA_U1_WORKSPACE_HOST}" "${local_workspace_parent}"
+fi
+
+if [[ "${REMOVE_WORKSPACE_DATA}" -eq 1 && -n "${SENSENOVA_U1_STATE_HOST:-}" ]]; then
+  local_state_parent="$(dirname "${SENSENOVA_U1_STATE_HOST}")"
+  remove_if_under_known_root "${SENSENOVA_U1_STATE_HOST}" "${local_state_parent}"
 fi
 
 if [[ "${REMOVE_RUN_DIR}" -eq 1 ]]; then

@@ -108,7 +108,7 @@ resolve_model_request_path() {
     sensenova_apply_nas_config
     sensenova_apply_source_defaults
     sensenova_resolve_paths
-    printf '%s/state/model-download-request.json\n' "${SENSENOVA_U1_WORKSPACE_HOST}"
+    printf '%s/model-download-request.json\n' "${SENSENOVA_U1_STATE_HOST}"
   )
 }
 

@@ -6,6 +6,12 @@ Marketplace app packages are installable runtime products. They may extend NAS
 agent capabilities through explicit manifests, but they must not rely on hidden
 skill injection or broad host mounts.
 
+Runtime core state must live under `${NAS_STATE_DIR}/apps/<app-id>` by default.
+The NAS data disk and AI workspace are for generated artifacts, task workspace
+files, models, and other large assets, not SQLite/WAL databases, locks, sessions,
+plugins, or lifecycle state. See
+[APP_ENVIRONMENT_CONTRACT.md#路径管理契约](docs/APP_ENVIRONMENT_CONTRACT.md#路径管理契约).
+
 ## Layout
 
 | Directory | Purpose |
@@ -24,7 +30,7 @@ skill injection or broad host mounts.
 |----------|-------------|
 | [CAPABILITY_APP_DEVELOPMENT.md](docs/CAPABILITY_APP_DEVELOPMENT.md) | **Main guide** for capability manifest, endpoint, API, queue, and exposure protocol |
 | [CAPABILITY_SYSTEM_ARCHITECTURE.md](docs/CAPABILITY_SYSTEM_ARCHITECTURE.md) | Capability core, tool provider, agent catalog, runtime access, and marketplace boundaries |
-| [APP_ENVIRONMENT_CONTRACT.md](docs/APP_ENVIRONMENT_CONTRACT.md) | Local simulator, device staging, and release production environment contract |
+| [APP_ENVIRONMENT_CONTRACT.md](docs/APP_ENVIRONMENT_CONTRACT.md) | Local simulator, device staging, release production, and app path management contract |
 | [SUPPORTED_CAPABILITY_CONTRACT.md](docs/SUPPORTED_CAPABILITY_CONTRACT.md) | Supported domains, intents, tool-name reservation, manifest requirements, and compatibility checklist |
 
 ### Operational Documents

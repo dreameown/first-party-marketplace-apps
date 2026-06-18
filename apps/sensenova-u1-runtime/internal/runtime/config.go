@@ -57,21 +57,21 @@ func LoadConfig(path string) (Config, error) {
 
 func (c Config) Validate() error {
 	required := map[string]string{
-		"service_name":          c.ServiceName,
-		"socket_path":           c.SocketPath,
-		"workspace_root":        c.WorkspaceRoot,
-		"model_root":            c.ModelRoot,
-		"state_db_path":         c.StateDBPath,
-		"log_dir":               c.LogDir,
-		"output_dir":            c.OutputDir,
-		"python_bin":            c.PythonBin,
-		"sensenova_home":        c.SenseNovaHome,
-		"t2i_script":            c.T2IScript,
-		"editing_script":        c.EditingScript,
-		"vqa_script":            c.VQAScript,
-		"base_model_path":       c.BaseModelPath,
-		"gguf_path":             c.GGUFPath,
-		"runtime_source_path":   c.RuntimeSourcePath,
+		"service_name":        c.ServiceName,
+		"socket_path":         c.SocketPath,
+		"workspace_root":      c.WorkspaceRoot,
+		"model_root":          c.ModelRoot,
+		"state_db_path":       c.StateDBPath,
+		"log_dir":             c.LogDir,
+		"output_dir":          c.OutputDir,
+		"python_bin":          c.PythonBin,
+		"sensenova_home":      c.SenseNovaHome,
+		"t2i_script":          c.T2IScript,
+		"editing_script":      c.EditingScript,
+		"vqa_script":          c.VQAScript,
+		"base_model_path":     c.BaseModelPath,
+		"gguf_path":           c.GGUFPath,
+		"runtime_source_path": c.RuntimeSourcePath,
 	}
 	for key, value := range required {
 		if strings.TrimSpace(value) == "" {
@@ -87,7 +87,26 @@ func (c Config) Validate() error {
 	if c.DefaultTimeoutSec < 0 {
 		return errors.New("default_timeout_sec must be non-negative")
 	}
+	if pathContains(c.WorkspaceRoot, c.StateDBPath) {
+		return errors.New("state_db_path must not be inside workspace_root")
+	}
 	return nil
+}
+
+func pathContains(parent string, child string) bool {
+	cleanParent := filepath.Clean(parent)
+	cleanChild := filepath.Clean(child)
+	if cleanParent == "." || cleanChild == "." {
+		return false
+	}
+	if cleanParent == cleanChild {
+		return true
+	}
+	rel, err := filepath.Rel(cleanParent, cleanChild)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (c Config) EnsureRuntimeDirs() error {

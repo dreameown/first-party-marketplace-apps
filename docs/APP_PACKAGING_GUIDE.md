@@ -37,6 +37,7 @@ NexusGen 应用打包的目标是：
 - 打包脚本遵循 `/opt/nas-stack/` 标准路径约定
 - 同一应用不能维护本地/发布两套不同业务逻辑
 - 发布包不得包含开发配置、fixture 数据、mock server
+- 应用核心状态必须遵循 [路径管理契约](./APP_ENVIRONMENT_CONTRACT.md#路径管理契约)：runtime state 放在 `${NAS_STATE_DIR}/apps/<app-id>`，workspace 只放产物和任务工作文件
 
 ---
 

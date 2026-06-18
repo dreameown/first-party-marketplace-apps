@@ -4,7 +4,8 @@ This module packages SenseNova-U1 as an optional NAS-local Docker runtime.
 
 - Models stay on the host under the NAS AI model root.
 - The container receives models as a read-only bind mount.
-- Runtime output, task state, and logs stay in the NAS AI workspace.
+- Runtime output stays in the NAS AI workspace.
+- Runtime config, task state, and logs stay under the NAS local state root.
 - The service exposes Unix-socket HTTP only at `/run/nas/sensenova-u1/runtime.sock`.
 - Task and model states are integer enums.
 - The core NAS installer stages this package under `/opt/nas-stack/app-installers/sensenova-u1-runtime`.
@@ -20,13 +21,17 @@ This module packages SenseNova-U1 as an optional NAS-local Docker runtime.
 ```
 
 ```text
-<NAS_AI_WORKSPACE_ROOT_HOST>/gpu/sensenova-u1/
+<NAS_STATE_DIR>/apps/sensenova-u1-runtime/
   config/runtime.json
-  state/tasks.sqlite
-  state/model-status.json
-  state/model-download-request.json
-  outputs/
+  tasks/tasks.sqlite
+  model-status.json
+  model-download-request.json
   logs/
+```
+
+```text
+<NAS_AI_WORKSPACE_ROOT_HOST>/gpu/
+  outputs/
 ```
 
 ## Installer Mode

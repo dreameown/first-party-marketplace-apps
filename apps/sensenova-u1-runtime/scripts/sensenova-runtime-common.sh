@@ -66,6 +66,8 @@ keys = [
     "NAS_AI_MODEL_ROOT_HOST",
     "NAS_AI_WORKSPACE_REL",
     "NAS_AI_WORKSPACE_ROOT_HOST",
+    "NAS_DOCKER_WORKSPACE_ROOT",
+    "NAS_STATE_DIR",
     "NAS_SERVICE_REGISTRY_SOCKET",
     "NAS_DOWNLOAD_MANAGER_URL",
     "NAS_DOWNLOAD_MANAGER_TOKEN",
@@ -251,21 +253,28 @@ sensenova_apply_source_defaults() {
 sensenova_resolve_paths() {
   local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
   local models_host_dir="${NAS_AI_MODEL_ROOT_HOST:-${NAS_AI_MODEL_DIR:-}}"
-  local workspace_host_dir="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
+  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-}"
+  local workspace_host_dir=""
+  local state_root="${NAS_STATE_DIR:-/var/lib/nas}/apps/sensenova-u1-runtime"
   if [[ -z "${models_host_dir}" ]]; then
     [[ -n "${host_mount_root}" ]] || sensenova_die "NAS_WEED_MOUNT_HOST is required when NAS_AI_MODEL_ROOT_HOST is absent"
     [[ -n "${NAS_AI_MODELS_REL:-}" ]] || sensenova_die "NAS_AI_MODELS_REL is required when NAS_AI_MODEL_ROOT_HOST is absent"
     models_host_dir="${host_mount_root}/${NAS_AI_MODELS_REL}"
   fi
-  if [[ -z "${workspace_host_dir}" ]]; then
+  if [[ -n "${docker_workspace_root}" ]]; then
+    workspace_host_dir="${docker_workspace_root}/system/sensenova-u1"
+  elif [[ -n "${NAS_AI_WORKSPACE_ROOT_HOST:-}" ]]; then
+    workspace_host_dir="${NAS_AI_WORKSPACE_ROOT_HOST}"
+  else
     [[ -n "${host_mount_root}" ]] || sensenova_die "NAS_WEED_MOUNT_HOST is required when NAS_AI_WORKSPACE_ROOT_HOST is absent"
     [[ -n "${NAS_AI_WORKSPACE_REL:-}" ]] || sensenova_die "NAS_AI_WORKSPACE_REL is required when NAS_AI_WORKSPACE_ROOT_HOST is absent"
     workspace_host_dir="${host_mount_root}/${NAS_AI_WORKSPACE_REL}"
   fi
   export SENSENOVA_U1_MODEL_ROOT_HOST="${models_host_dir}/system/sensenova-u1"
-  export SENSENOVA_U1_WORKSPACE_HOST="${workspace_host_dir}/gpu/sensenova-u1"
+  export SENSENOVA_U1_WORKSPACE_HOST="${workspace_host_dir}/gpu"
   export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST}/runtime-source/SenseNova-U1"
-  export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_WORKSPACE_HOST}/config/runtime.json"
+  export SENSENOVA_U1_STATE_HOST="${state_root}"
+  export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_STATE_HOST}/config/runtime.json"
   export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}"
   export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}"
   export SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-${SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-}}"
@@ -293,11 +302,12 @@ sensenova_try_prepare_compose_env() {
 
   local host_mount_root="${NAS_WEED_MOUNT_HOST:-}"
   local models_host_dir="${NAS_AI_MODEL_ROOT_HOST:-${NAS_AI_MODEL_DIR:-}}"
+  local docker_workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-}"
   local workspace_host_dir="${NAS_AI_WORKSPACE_ROOT_HOST:-}"
   if [[ -z "${models_host_dir}" && ( -z "${host_mount_root}" || -z "${NAS_AI_MODELS_REL:-}" ) ]]; then
     return 1
   fi
-  if [[ -z "${workspace_host_dir}" && ( -z "${host_mount_root}" || -z "${NAS_AI_WORKSPACE_REL:-}" ) ]]; then
+  if [[ -z "${docker_workspace_root}" && -z "${workspace_host_dir}" && ( -z "${host_mount_root}" || -z "${NAS_AI_WORKSPACE_REL:-}" ) ]]; then
     return 1
   fi
 
@@ -309,6 +319,7 @@ sensenova_export_compose_env() {
   export SENSENOVA_U1_CONFIG_HOST
   export SENSENOVA_U1_MODEL_ROOT_HOST
   export SENSENOVA_U1_WORKSPACE_HOST
+  export SENSENOVA_U1_STATE_HOST
   export SENSENOVA_U1_SOURCE_HOST
   export SENSENOVA_U1_IMAGE
   export SENSENOVA_U1_DRI_CARD_GID="${SENSENOVA_U1_DRI_CARD_GID:-44}"
@@ -323,7 +334,8 @@ sensenova_export_compose_env() {
 
 sensenova_export_compose_stop_fallback_env() {
   local fallback_root="/tmp/nas-sensenova-u1-runtime-stop"
-  export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_CONFIG_HOST:-${fallback_root}/runtime.json}"
+  export SENSENOVA_U1_STATE_HOST="${SENSENOVA_U1_STATE_HOST:-${fallback_root}/state}"
+  export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_CONFIG_HOST:-${fallback_root}/config/runtime.json}"
   export SENSENOVA_U1_MODEL_ROOT_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST:-${fallback_root}/models}"
   export SENSENOVA_U1_WORKSPACE_HOST="${SENSENOVA_U1_WORKSPACE_HOST:-${fallback_root}/workspace}"
   export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_SOURCE_HOST:-${fallback_root}/source}"
@@ -361,8 +373,8 @@ sensenova_detect_dri_gid() {
 
 sensenova_write_runtime_config() {
   mkdir -p "$(dirname "${SENSENOVA_U1_CONFIG_HOST}")" \
-    "${SENSENOVA_U1_WORKSPACE_HOST}/state" \
-    "${SENSENOVA_U1_WORKSPACE_HOST}/logs" \
+    "${SENSENOVA_U1_STATE_HOST}/tasks" \
+    "${SENSENOVA_U1_STATE_HOST}/logs" \
     "${SENSENOVA_U1_WORKSPACE_HOST}/outputs"
   python3 - "${SENSENOVA_U1_CONFIG_HOST}" <<'PY'
 import json
@@ -376,8 +388,8 @@ data = {
     "registry_socket_path": os.environ.get("NAS_SERVICE_REGISTRY_SOCKET", "/run/nas/service-registry.sock"),
     "workspace_root": "/workspace",
     "model_root": "/models/sensenova-u1",
-    "state_db_path": "/workspace/state/tasks.sqlite",
-    "log_dir": "/workspace/logs",
+    "state_db_path": "/state/tasks/tasks.sqlite",
+    "log_dir": "/state/logs",
     "output_dir": "/workspace/outputs",
     "python_bin": "/opt/venv/bin/python",
     "sensenova_home": "/runtime/SenseNova-U1",
@@ -406,8 +418,8 @@ PY
 sensenova_write_model_status() {
   local status="$1"
   local reason="$2"
-  mkdir -p "${SENSENOVA_U1_WORKSPACE_HOST}/state"
-  python3 - "${SENSENOVA_U1_WORKSPACE_HOST}/state/model-status.json" "${status}" "${reason}" <<'PY'
+  mkdir -p "${SENSENOVA_U1_STATE_HOST}"
+  python3 - "${SENSENOVA_U1_STATE_HOST}/model-status.json" "${status}" "${reason}" <<'PY'
 import json
 import sys
 from datetime import datetime, timezone
@@ -533,10 +545,10 @@ sensenova_unpack_downloaded_archives() {
 }
 
 sensenova_prepare_missing_assets() {
-  local request_path="${SENSENOVA_U1_WORKSPACE_HOST}/state/model-download-request.json"
+  local request_path="${SENSENOVA_U1_STATE_HOST}/model-download-request.json"
   mkdir -p "${SENSENOVA_U1_MODEL_ROOT_HOST}/gguf" \
     "${SENSENOVA_U1_MODEL_ROOT_HOST}/runtime-source" \
-    "${SENSENOVA_U1_WORKSPACE_HOST}/state"
+    "${SENSENOVA_U1_STATE_HOST}"
   python3 - "${request_path}" "${SENSENOVA_U1_MODEL_ROOT_HOST}" "${SENSENOVA_U1_SOURCE_HOST}" <<'PY'
 import json
 import os

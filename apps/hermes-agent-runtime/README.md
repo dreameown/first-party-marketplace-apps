@@ -9,8 +9,9 @@ not require Hermes-specific pages or routes in the NexusGen shell.
 - Default host endpoint: `http://127.0.0.1:38643/v1`
 - Default web endpoint: `http://127.0.0.1:38645`
 - Default model id: `hermes-agent`
-- Host data root: `${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime` or
-  `${NAS_WEED_MOUNT_HOST}/${NAS_AI_WORKSPACE_REL}/agent/hermes-runtime`
+- Host data root: `${NAS_STATE_DIR}/apps/hermes-agent-runtime/data`
+- Host workspace root: `${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime/workspace` or
+  `${NAS_WEED_MOUNT_HOST}/${NAS_AI_WORKSPACE_REL}/agent/hermes-runtime/workspace`
 - App-scoped skill source: Hermes official optional skills (`official`)
 - Container workspace: `/workspace`
 
@@ -99,7 +100,7 @@ Hermes keeps adapter session homes, Git/Python/Node/Cargo client config, and
 ACP state under `/opt/data` inside the container. By default this is bound from:
 
 ```text
-${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime/data
+${NAS_STATE_DIR}/apps/hermes-agent-runtime/data
 ```
 
 Generated files and task workspace remain under `/workspace`, bound from the NAS
@@ -109,10 +110,12 @@ AI workspace on the data disk:
 ${NAS_AI_WORKSPACE_ROOT_HOST}/agent/hermes-runtime/workspace
 ```
 
-Keeping `/opt/data` beside the workspace keeps Hermes' SQLite session store,
-gateway lock, and ACP homes off the system partition. The system app state under
+Keeping `/opt/data` on the system state partition keeps Hermes' SQLite session
+store, gateway lock, and ACP homes independent from SeaweedFS/FUSE availability.
+The system app installer state under
 `/var/lib/nas/app-installers/hermes-agent-runtime` is still used for small
-installer files such as the API key and runtime env file.
+installer files such as the API key and runtime env file, while user-visible
+generated artifacts remain in the workspace on the data disk.
 
 ## Overseas Network Access
 

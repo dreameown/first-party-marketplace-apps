@@ -22,7 +22,7 @@ sensenova_unpack_downloaded_archives
 if ! sensenova_model_assets_ready; then
   sensenova_write_model_status 0 "required SenseNova-U1 model/runtime assets are missing"
   sensenova_prepare_missing_assets
-  sensenova_warn "model assets are missing; wrote ${SENSENOVA_U1_WORKSPACE_HOST}/state/model-download-request.json"
+  sensenova_warn "model assets are missing; wrote ${SENSENOVA_U1_STATE_HOST}/model-download-request.json"
   exit 20
 fi
 

@@ -2,7 +2,7 @@
 name: hermes-official-skill-library
 description: Load and use Hermes official optional skills inside the Hermes runtime app only.
 category: hermes
-version: 20260618.1
+version: 20260618.4
 metadata:
   hermes:
     source: official
