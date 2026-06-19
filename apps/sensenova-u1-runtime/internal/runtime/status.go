@@ -30,6 +30,36 @@ const (
 	FileRoleRuntimeSource
 )
 
+type CapabilityRuntimeStatus int
+
+const (
+	CapabilityRuntimeUnknown CapabilityRuntimeStatus = iota
+	CapabilityRuntimeReady
+	CapabilityRuntimeStarting
+	CapabilityRuntimeError
+)
+
+type CapabilityStatus int
+
+const (
+	CapabilityStatusUnknown CapabilityStatus = iota
+	CapabilityStatusAvailable
+	CapabilityStatusNotConfigured
+	CapabilityStatusUnavailable
+)
+
+type CapabilityReasonCode int
+
+const (
+	CapabilityReasonNone CapabilityReasonCode = iota
+	CapabilityReasonRuntimeUnavailable
+	CapabilityReasonEndpointUnreachable
+	CapabilityReasonAuthInvalid
+	CapabilityReasonNoConfiguredResources
+	CapabilityReasonDependencyMissing
+	CapabilityReasonHealthCheckFailed
+)
+
 const (
 	APIErrorModelNotReady = 1001
 	APIErrorBadRequest    = 1002

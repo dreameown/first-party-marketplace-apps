@@ -32,5 +32,5 @@ sensenova_export_compose_env
 sensenova_docker_login_registry
 "${ROOT}/scripts/prepare-runtime-images.sh"
 
-docker compose -p nas-sensenova-u1 -f "${ROOT}/docker-compose.yml" up -d sensenova-u1-runtime
+docker compose -p nas-sensenova-u1 -f "${ROOT}/docker-compose.yml" up -d --force-recreate --no-deps sensenova-u1-runtime
 sensenova_log "runtime started"

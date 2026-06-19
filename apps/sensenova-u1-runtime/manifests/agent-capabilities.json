@@ -43,6 +43,16 @@
         "timeoutMs": 30000,
         "requiresConfirmation": false,
         "authPolicy": "nexusgen_user"
+      },
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/health"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/sensenova-u1/runtime.sock",
+        "timeoutMs": 5000,
+        "cacheTtlMs": 10000
       }
     },
     {
@@ -87,6 +97,16 @@
         "timeoutMs": 30000,
         "requiresConfirmation": false,
         "authPolicy": "nexusgen_user"
+      },
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/health"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/sensenova-u1/runtime.sock",
+        "timeoutMs": 5000,
+        "cacheTtlMs": 10000
       }
     },
     {
@@ -127,6 +147,16 @@
         "timeoutMs": 10000,
         "requiresConfirmation": false,
         "authPolicy": "nexusgen_user"
+      },
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/health"
+        },
+        "socketTransport": "unix_http",
+        "socketPath": "/run/nas/sensenova-u1/runtime.sock",
+        "timeoutMs": 5000,
+        "cacheTtlMs": 10000
       }
     }
   ]

@@ -123,6 +123,9 @@ was_running=0
 if systemctl is-active --quiet nas-sensenova-u1-runtime.service; then
   was_running=1
 fi
+if docker ps --filter "name=^/nas-sensenova-u1-runtime$" --filter "status=running" --format '{{.Names}}' 2>/dev/null | grep -Fxq 'nas-sensenova-u1-runtime'; then
+  was_running=1
+fi
 
 write_state 1 0 1 10 0
 echo "[sensenova-u1-app] phase=1 prepare update"
