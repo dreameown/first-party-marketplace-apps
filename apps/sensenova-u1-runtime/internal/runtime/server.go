@@ -64,23 +64,28 @@ type taskLookupRequest struct {
 	TaskID string `json:"task_id"`
 }
 
+const (
+	capabilityRuntimeReady        = 1
+	capabilityStatusAvailable     = 1
+	capabilityStatusNotConfigured = 2
+	capabilityReasonNone          = 0
+	capabilityReasonNoResources   = 4
+)
+
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	modelStatus := s.cfg.ModelStatus()
-	capabilityStatus := CapabilityStatusAvailable
-	reasonCode := CapabilityReasonNone
+	runtimeStatus := capabilityRuntimeReady
+	capabilityStatus := capabilityStatusAvailable
+	reasonCode := capabilityReasonNone
 	if modelStatus != ModelReady {
-		capabilityStatus = CapabilityStatusNotConfigured
-		reasonCode = CapabilityReasonDependencyMissing
+		capabilityStatus = capabilityStatusNotConfigured
+		reasonCode = capabilityReasonNoResources
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                      modelStatus == ModelReady,
-		"runtimeStatus":           int(CapabilityRuntimeReady),
-		"capabilityStatus":        int(capabilityStatus),
-		"reasonCode":              int(reasonCode),
-		"configuredResourceCount":  1,
-		"totalResourceCount":       1,
-		"model_status":            int(modelStatus),
-		"service":                 s.cfg.ServiceName,
+		"service":          s.cfg.ServiceName,
+		"runtimeStatus":    runtimeStatus,
+		"capabilityStatus": capabilityStatus,
+		"reasonCode":       reasonCode,
 	})
 }
 

@@ -116,6 +116,26 @@ rollback_install_root() {
   fi
 }
 
+preload_runtime_images() {
+  (
+    # shellcheck source=sensenova-runtime-common.sh
+    source "${SOURCE_ROOT}/scripts/sensenova-runtime-common.sh"
+    sensenova_prepare_compose_env
+    sensenova_export_compose_env
+    sensenova_docker_login_registry
+    "${SOURCE_ROOT}/scripts/prepare-runtime-images.sh"
+  )
+}
+
+restart_existing_runtime() {
+  [[ -x "${INSTALL_ROOT}/scripts/install-systemd.sh" ]] || return 0
+  SENSENOVA_U1_INSTALL_ROOT="${INSTALL_ROOT}" "${INSTALL_ROOT}/scripts/install-systemd.sh" --no-start || true
+  systemctl reset-failed nas-sensenova-u1-runtime.service 2>/dev/null || true
+  if [[ "${was_running}" -eq 1 ]]; then
+    systemctl restart nas-sensenova-u1-runtime.service || true
+  fi
+}
+
 trap 'rm -f "${tmp_state}"' EXIT
 
 load_nas_env
@@ -130,21 +150,33 @@ fi
 write_state 1 0 1 10 0
 echo "[sensenova-u1-app] phase=1 prepare update"
 
-if [[ -x "${INSTALL_ROOT}/scripts/stop-runtime.sh" ]]; then
-  "${INSTALL_ROOT}/scripts/stop-runtime.sh" || true
+write_state 1 0 2 25 0
+echo "[sensenova-u1-app] phase=2 preload runtime images"
+set +e
+preload_runtime_images
+rv=$?
+set -e
+if [[ "${rv}" -ne 0 ]]; then
+  write_state 4 "${rv}" 9 100 "${rv}"
+  systemctl reset-failed nas-sensenova-u1-runtime.service 2>/dev/null || true
+  echo "[sensenova-u1-app][error] runtime image preload failed with exit ${rv}" >&2
+  exit "${rv}"
 fi
-systemctl stop nas-sensenova-u1-runtime.service 2>/dev/null || true
 
 timestamp="$(date -u +"%Y%m%d%H%M%S")"
 staging_root="${INSTALL_ROOT}.update.${timestamp}"
 backup_root="${INSTALL_ROOT}.backup.${timestamp}"
 
-write_state 1 0 2 35 0
-echo "[sensenova-u1-app] phase=2 stage updated files"
+write_state 1 0 3 40 0
+echo "[sensenova-u1-app] phase=3 stage updated files"
 copy_runtime_files "${staging_root}"
 
-write_state 1 0 4 60 0
+write_state 1 0 4 55 0
 echo "[sensenova-u1-app] phase=4 swap install root"
+if [[ -x "${INSTALL_ROOT}/scripts/stop-runtime.sh" ]]; then
+  "${INSTALL_ROOT}/scripts/stop-runtime.sh" || true
+fi
+systemctl stop nas-sensenova-u1-runtime.service 2>/dev/null || true
 if [[ -d "${INSTALL_ROOT}" ]]; then
   mv "${INSTALL_ROOT}" "${backup_root}"
 fi
@@ -156,13 +188,13 @@ rv=$?
 set -e
 if [[ "${rv}" -ne 0 ]]; then
   rollback_install_root "${backup_root}"
+  restart_existing_runtime
   write_state 4 "${rv}" 9 100 "${rv}"
   echo "[sensenova-u1-app][error] systemd update failed with exit ${rv}" >&2
   exit "${rv}"
 fi
 
 activate_skill || true
-rm -rf "${backup_root}"
 
 if [[ "${was_running}" -eq 1 ]]; then
   write_state 1 0 7 80 0
@@ -172,19 +204,25 @@ if [[ "${was_running}" -eq 1 ]]; then
   rv=$?
   set -e
   if [[ "${rv}" -eq 20 ]]; then
-    write_state 3 20 6 70 20
-    echo "[sensenova-u1-app] updated; model/runtime assets are pending"
-    exit 0
+    rollback_install_root "${backup_root}"
+    restart_existing_runtime
+    write_state 4 20 9 100 20
+    echo "[sensenova-u1-app][error] updated runtime reported pending assets; rolled back to previous runtime" >&2
+    exit 20
   fi
   if [[ "${rv}" -ne 0 ]]; then
+    rollback_install_root "${backup_root}"
+    restart_existing_runtime
     write_state 4 "${rv}" 9 100 "${rv}"
-    echo "[sensenova-u1-app][error] runtime restart failed with exit ${rv}" >&2
+    echo "[sensenova-u1-app][error] runtime restart failed with exit ${rv}; rolled back to previous runtime" >&2
     exit "${rv}"
   fi
+  rm -rf "${backup_root}"
   write_state 5 0 8 100 0
   echo "[sensenova-u1-app] updated and running"
   exit 0
 fi
 
+rm -rf "${backup_root}"
 write_state 2 0 8 100 0
 echo "[sensenova-u1-app] updated and staged"

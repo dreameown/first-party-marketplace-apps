@@ -93,7 +93,7 @@ resolve_runtime_paths() {
     export SENSENOVA_U1_WORKSPACE_HOST="${workspace_host_dir}/gpu"
   fi
   export SENSENOVA_U1_STATE_HOST="${state_root}"
-  export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}"
+  export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.16}"
 }
 
 remove_if_under_known_root() {

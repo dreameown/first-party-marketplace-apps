@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERMES_PACKAGE_VERSION="20260618.6"
+HERMES_PACKAGE_VERSION="20260618.7"
 HERMES_APP_ID="agent.hermes-runtime"
 HERMES_SERVICE_NAME="nas-hermes-agent-runtime"
 HERMES_COMPOSE_PROJECT="nas-hermes-agent"
@@ -678,7 +678,7 @@ hermes_resolve_runtime_env() {
   hermes_load_nas_env
   local state_dir="${HERMES_STATE_DIR:-${HERMES_DEFAULT_STATE_DIR}}"
   local runtime_state_root="${NAS_STATE_DIR:-/var/lib/nas}/apps/hermes-agent-runtime"
-  local workspace_root="${NAS_STATE_DIR:-/var/lib/nas}/workspaces"
+  local workspace_root="${NAS_DOCKER_WORKSPACE_ROOT:-${NAS_STATE_DIR:-/var/lib/nas}/workspaces}"
   local workspace_runtime_root="${workspace_root}/system/hermes-runtime"
   export HERMES_AGENT_IMAGE="${HERMES_AGENT_IMAGE:-${NAS_HERMES_AGENT_IMAGE:-${HERMES_DEFAULT_IMAGE}}}"
   export HERMES_AGENT_HOST_PORT="${HERMES_AGENT_HOST_PORT:-${NAS_HERMES_AGENT_HOST_PORT:-${HERMES_DEFAULT_HOST_PORT}}}"

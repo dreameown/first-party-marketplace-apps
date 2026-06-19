@@ -1,7 +1,7 @@
 [Unit]
 Description=NAS Hermes Agent Runtime
-After=docker.service network-online.target seaweedfs-tank-mount.service
-Wants=docker.service network-online.target seaweedfs-tank-mount.service
+After=docker.service network-online.target
+Wants=docker.service network-online.target
 
 [Service]
 Type=oneshot

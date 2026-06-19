@@ -33,4 +33,5 @@ sensenova_docker_login_registry
 "${ROOT}/scripts/prepare-runtime-images.sh"
 
 docker compose -p nas-sensenova-u1 -f "${ROOT}/docker-compose.yml" up -d --force-recreate --no-deps sensenova-u1-runtime
+sensenova_wait_runtime_health_contract "/run/nas/sensenova-u1/runtime.sock" 120
 sensenova_log "runtime started"

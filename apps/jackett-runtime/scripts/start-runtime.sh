@@ -72,7 +72,52 @@ with open(sys.argv[1], "r", encoding="utf-8") as handle:
     print(json.load(handle)["adapter_image"])
 PY
 )"
-if ! docker image inspect "${ADAPTER_IMAGE}" >/dev/null 2>&1; then
+adapter_image_matches_package() {
+  python3 - "${DEFAULTS}" "${ADAPTER_IMAGE}" "${ROOT}" <<'PY'
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+defaults_path, image, root_path = sys.argv[1:4]
+with open(defaults_path, "r", encoding="utf-8") as handle:
+    defaults = json.load(handle)
+
+arch_result = subprocess.run(
+    ["docker", "info", "--format", "{{.Architecture}}"],
+    check=True,
+    text=True,
+    stdout=subprocess.PIPE,
+)
+arch = arch_result.stdout.strip()
+arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
+binary = Path(root_path) / "bin" / f"jackett-adapter-linux-{arch}"
+if not binary.is_file():
+    raise SystemExit(1)
+digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+
+inspect = subprocess.run(
+    ["docker", "image", "inspect", image],
+    text=True,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL,
+    check=False,
+)
+if inspect.returncode != 0:
+    raise SystemExit(1)
+payload = json.loads(inspect.stdout or "[]")
+labels = (((payload or [{}])[0].get("Config") or {}).get("Labels") or {})
+if labels.get("org.nas.image.version") != str(defaults["package_version"]):
+    raise SystemExit(1)
+if labels.get("org.nas.image.binary_sha256") != digest:
+    raise SystemExit(1)
+PY
+}
+if ! adapter_image_matches_package; then
+  docker pull "${ADAPTER_IMAGE}" >/dev/null 2>&1 || true
+fi
+if ! adapter_image_matches_package; then
   "${ROOT}/scripts/build-adapter-image.sh"
 fi
 

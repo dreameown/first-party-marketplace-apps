@@ -49,10 +49,17 @@ func (s *Server) Serve(ctx context.Context) error {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"service": s.cfg.ServiceName,
-	})
+	status := search.Status{
+		RuntimeStatus:    search.RuntimeStatusReady,
+		CapabilityStatus: search.CapabilityStatusUnavailable,
+		ReasonCode:       search.CapabilityReasonHealthCheckFailed,
+		Service:          s.cfg.ServiceName,
+	}
+	if s.search != nil {
+		status = s.search.Status(context.Background())
+		status.Service = s.cfg.ServiceName
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {

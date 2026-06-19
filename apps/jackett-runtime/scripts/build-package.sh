@@ -40,6 +40,32 @@ with open(sys.argv[1], "r", encoding="utf-8") as handle:
 PY
 )"
 
+python3 - "${MANIFEST}" "${ROOT}/config/install.defaults.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest_path, defaults_path = map(Path, sys.argv[1:3])
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+defaults = json.loads(defaults_path.read_text(encoding="utf-8"))
+version = str(manifest.get("version") or "").strip()
+package_version = str(defaults.get("package_version") or "").strip()
+adapter_image = str(defaults.get("adapter_image") or "").strip()
+if package_version != version:
+    raise SystemExit("install.defaults package_version must match app-store version")
+if not adapter_image.endswith(f":{version}"):
+    raise SystemExit("adapter image tag must match app-store version")
+if str(manifest.get("dockerImage") or "").strip() != adapter_image:
+    raise SystemExit("top-level dockerImage must match adapter_image")
+artifact_images = [
+    str(item.get("dockerImage") or "").strip()
+    for item in manifest.get("artifacts") or []
+    if item.get("id") == "adapter-image"
+]
+if artifact_images != [adapter_image]:
+    raise SystemExit("adapter-image artifact must match adapter_image")
+PY
+
 if [[ "${INCLUDE_IMAGE_ARCHIVES}" -eq 1 ]]; then
 python3 - "${ROOT}/config/install.defaults.json" "${ROOT}" <<'PY'
 import json

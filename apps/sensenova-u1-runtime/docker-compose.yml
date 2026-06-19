@@ -10,7 +10,7 @@ x-nas-timezone-env: &nas-timezone-env
 
 services:
   sensenova-u1-runtime:
-    image: ${SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}
+    image: ${SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.16}
     build:
       context: .
       dockerfile: Dockerfile.rocm

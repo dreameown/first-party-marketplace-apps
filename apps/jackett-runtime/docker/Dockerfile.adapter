@@ -1,5 +1,10 @@
 FROM debian:bookworm-slim
 ARG TARGETARCH
+ARG APP_VERSION
+ARG ADAPTER_BINARY_SHA256
+LABEL org.nas.image.component="net.jackett.adapter"
+LABEL org.nas.image.version="${APP_VERSION}"
+LABEL org.nas.image.binary_sha256="${ADAPTER_BINARY_SHA256}"
 COPY bin/jackett-adapter-linux-${TARGETARCH} /jackett-adapter
 RUN chmod 0755 /jackett-adapter
 ENTRYPOINT ["/jackett-adapter"]

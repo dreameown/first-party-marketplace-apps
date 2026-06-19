@@ -48,6 +48,7 @@ fi
 if [[ "${rv}" -ne 0 ]]; then
   exit "${rv}"
 fi
-systemctl restart nas-sensenova-u1-runtime.service
+systemctl reset-failed nas-sensenova-u1-runtime.service 2>/dev/null || true
+systemctl start nas-sensenova-u1-runtime.service
 systemctl status nas-sensenova-u1-runtime.service --no-pager || true
 echo "[sensenova-u1] systemd service installed"

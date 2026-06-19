@@ -6,9 +6,36 @@ IMAGE_TAR_DIR="${SENSENOVA_U1_IMAGE_TAR_DIR:-${ROOT}/images}"
 REGISTRY_PREFIX="${SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-}}"
 ALLOW_PULL="${SENSENOVA_U1_ALLOW_IMAGE_PULL:-${NAS_SENSENOVA_U1_ALLOW_IMAGE_PULL:-1}}"
 ALLOW_BUILD="${SENSENOVA_U1_ALLOW_IMAGE_BUILD:-${NAS_SENSENOVA_U1_ALLOW_IMAGE_BUILD:-0}}"
+PULL_TIMEOUT_SECONDS=7200
 
 log() { echo "[sensenova-u1-images] $*"; }
 die() { echo "[sensenova-u1-images][error] $*" >&2; exit 1; }
+
+run_with_timeout() {
+  local timeout_seconds="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 30s "${timeout_seconds}" "$@"
+    return
+  fi
+
+  "$@" &
+  local child_pid="$!"
+  (
+    sleep "${timeout_seconds}"
+    if kill -0 "${child_pid}" 2>/dev/null; then
+      kill -TERM "${child_pid}" 2>/dev/null || true
+      sleep 30
+      kill -KILL "${child_pid}" 2>/dev/null || true
+    fi
+  ) &
+  local watchdog_pid="$!"
+  wait "${child_pid}"
+  local child_status="$?"
+  kill "${watchdog_pid}" 2>/dev/null || true
+  wait "${watchdog_pid}" 2>/dev/null || true
+  return "${child_status}"
+}
 
 image_ref() {
   local image="$1"
@@ -77,7 +104,7 @@ ensure_image() {
 
   if [[ "${ALLOW_PULL}" == "1" ]]; then
     log "docker pull ${remote_ref}"
-    if docker pull "${remote_ref}"; then
+    if run_with_timeout "${PULL_TIMEOUT_SECONDS}" docker pull "${remote_ref}"; then
       if [[ "${remote_ref}" != "${local_ref}" ]]; then
         docker tag "${remote_ref}" "${local_ref}"
       fi

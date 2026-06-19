@@ -275,7 +275,7 @@ sensenova_resolve_paths() {
   export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST}/runtime-source/SenseNova-U1"
   export SENSENOVA_U1_STATE_HOST="${state_root}"
   export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_STATE_HOST}/config/runtime.json"
-  export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}"
+  export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.16}"
   export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}"
   export SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-${SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-}}"
   export SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-${SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-}}"
@@ -339,7 +339,7 @@ sensenova_export_compose_stop_fallback_env() {
   export SENSENOVA_U1_MODEL_ROOT_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST:-${fallback_root}/models}"
   export SENSENOVA_U1_WORKSPACE_HOST="${SENSENOVA_U1_WORKSPACE_HOST:-${fallback_root}/workspace}"
   export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_SOURCE_HOST:-${fallback_root}/source}"
-  export SENSENOVA_U1_IMAGE="${SENSENOVA_U1_IMAGE:-${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606}}"
+  export SENSENOVA_U1_IMAGE="${SENSENOVA_U1_IMAGE:-${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.16}}"
   export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}"
   export SENSENOVA_U1_DRI_CARD_GID="${SENSENOVA_U1_DRI_CARD_GID:-44}"
   export SENSENOVA_U1_DRI_RENDER_GID="${SENSENOVA_U1_DRI_RENDER_GID:-992}"
@@ -348,6 +348,52 @@ sensenova_export_compose_stop_fallback_env() {
   export SENSENOVA_U1_GO_BUILD_IMAGE="${SENSENOVA_U1_GO_BUILD_IMAGE:-}"
   export SENSENOVA_U1_PIP_INDEX_URL="${SENSENOVA_U1_PIP_INDEX_URL:-}"
   export SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-}"
+}
+
+sensenova_wait_runtime_health_contract() {
+  local socket_path="${1:-/run/nas/sensenova-u1/runtime.sock}"
+  local timeout_seconds="${2:-120}"
+  python3 - "${socket_path}" "${timeout_seconds}" <<'PY'
+import http.client
+import json
+import socket
+import sys
+import time
+
+socket_path = sys.argv[1]
+deadline = time.time() + int(sys.argv[2])
+required_fields = ("runtimeStatus", "capabilityStatus", "reasonCode")
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(3)
+        sock.connect(socket_path)
+        self.sock = sock
+
+
+last_error = ""
+while time.time() < deadline:
+    try:
+        conn = UnixHTTPConnection("unix", timeout=3)
+        conn.request("GET", "/health")
+        response = conn.getresponse()
+        body = response.read()
+        if response.status == 200:
+            payload = json.loads(body.decode("utf-8"))
+            if all(isinstance(payload.get(field), int) for field in required_fields):
+                raise SystemExit(0)
+            last_error = "health response does not expose capability contract"
+        else:
+            last_error = f"health status={response.status}"
+    except Exception as exc:
+        last_error = str(exc)
+    time.sleep(2)
+
+print(f"[sensenova-u1][error] runtime health contract check failed: {last_error}", file=sys.stderr)
+raise SystemExit(1)
+PY
 }
 
 sensenova_detect_dri_gid() {

@@ -24,11 +24,12 @@
     },
     {
       "id": "nas-ai-sensenova-u1-runtime",
-      "tag": "202606",
-      "image": "nas-ai-sensenova-u1-runtime:202606",
-      "tar": "nas-ai-sensenova-u1-runtime_202606.tar",
+      "tag": "202606.16",
+      "image": "nas-ai-sensenova-u1-runtime:202606.16",
+      "tar": "nas-ai-sensenova-u1-runtime_202606.16.tar",
       "dockerfile": "Dockerfile.rocm",
       "build_args": {
+        "APP_VERSION": "202606.16",
         "NAS_AI_TORCH_ROCM_IMAGE": "nas-ai-torch-rocm:torch-rocm6.3"
       }
     }
