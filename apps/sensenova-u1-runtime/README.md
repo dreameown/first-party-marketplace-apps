@@ -67,7 +67,7 @@ The runtime image is split into reusable Docker layers:
 ```text
 nas-ai-rocm-base:rocm-6.3
 nas-ai-torch-rocm:torch-rocm6.3
-nas-ai-sensenova-u1-runtime:202606.16
+nas-ai-sensenova-u1-runtime:202606.15
 ```
 
 Install-time image resolution order:

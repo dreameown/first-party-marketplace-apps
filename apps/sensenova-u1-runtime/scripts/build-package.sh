@@ -55,17 +55,17 @@ manifest_path, images_path, requirements_path = map(Path, sys.argv[1:4])
 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 images = json.loads(images_path.read_text(encoding="utf-8"))
 requirements = json.loads(requirements_path.read_text(encoding="utf-8"))
-version = str(manifest.get("version") or "").strip()
 runtime_image = ""
 for item in images.get("images") or []:
     if item.get("id") == "nas-ai-sensenova-u1-runtime":
         runtime_image = str(item.get("image") or "").strip()
         runtime_tag = str(item.get("tag") or "").strip()
         build_args = item.get("build_args") or {}
-        if runtime_tag != version:
-            raise SystemExit(f"runtime image tag {runtime_tag!r} must match app version {version!r}")
-        if build_args.get("APP_VERSION") != version:
-            raise SystemExit("runtime image APP_VERSION build arg must match app version")
+        expected_runtime_image = f"nas-ai-sensenova-u1-runtime:{runtime_tag}"
+        if runtime_image != expected_runtime_image:
+            raise SystemExit("runtime image name must match runtime image tag")
+        if build_args.get("APP_VERSION") != runtime_tag:
+            raise SystemExit("runtime image APP_VERSION build arg must match runtime image tag")
         break
 if not runtime_image:
     raise SystemExit("runtime image declaration is missing")
