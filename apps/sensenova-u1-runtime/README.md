@@ -65,9 +65,9 @@ sudo /opt/nas-stack/apps/sensenova-u1-runtime/scripts/uninstall-app.sh --remove-
 The runtime image is split into reusable Docker layers:
 
 ```text
-nas-ai-rocm-base:rocm-6.3
-nas-ai-torch-rocm:torch-rocm6.3
-nas-ai-sensenova-u1-runtime:202606.15
+nas-ai-rocm-base:rocm-7.2.1-python3.12.13
+nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13
+nas-ai-sensenova-u1-runtime:202606.31
 ```
 
 Install-time image resolution order:

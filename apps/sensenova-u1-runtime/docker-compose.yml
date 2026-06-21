@@ -10,18 +10,25 @@ x-nas-timezone-env: &nas-timezone-env
 
 services:
   sensenova-u1-runtime:
-    image: ${SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.15}
+    image: ${SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.31}
     build:
       context: .
       dockerfile: Dockerfile.rocm
       args:
-        NAS_AI_TORCH_ROCM_IMAGE: ${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}
+        GOPROXY: ${NAS_GOPROXY:-https://goproxy.cn,direct}
+        NAS_AI_TORCH_ROCM_IMAGE: ${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13}
     container_name: nas-sensenova-u1-runtime
     restart: unless-stopped
     logging: *nas-logging
     environment:
       <<: *nas-timezone-env
-    command: ["/sensenova-u1-runtime", "-config", "/config/runtime.json"]
+      PYTHONPATH: /runtime/SenseNova-U1/src
+      OMP_NUM_THREADS: "8"
+      MKL_NUM_THREADS: "8"
+      OPENBLAS_NUM_THREADS: "8"
+      NUMEXPR_NUM_THREADS: "8"
+      TORCH_NUM_THREADS: "8"
+    command: ["-config", "/config/runtime.json"]
     volumes:
       - type: bind
         source: "${SENSENOVA_U1_CONFIG_HOST:?SENSENOVA_U1_CONFIG_HOST must point to generated runtime.json}"
@@ -52,6 +59,9 @@ services:
       - "${SENSENOVA_U1_DRI_RENDER_GID:-992}"
     ipc: host
     shm_size: "${SENSENOVA_U1_SHM_SIZE:-16gb}"
+    cpus: ${SENSENOVA_U1_CPU_LIMIT:-8}
+    mem_limit: ${SENSENOVA_U1_MEMORY_LIMIT:-32g}
+    pids_limit: ${SENSENOVA_U1_PIDS_LIMIT:-512}
     cap_add:
       - IPC_LOCK
     ulimits:

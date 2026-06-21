@@ -23,8 +23,9 @@ type Config struct {
 	T2IScript          string `json:"t2i_script"`
 	EditingScript      string `json:"editing_script"`
 	VQAScript          string `json:"vqa_script"`
+	ModelFormat        int    `json:"model_format"`
 	BaseModelPath      string `json:"base_model_path"`
-	GGUFPath           string `json:"gguf_path"`
+	GGUFPath           string `json:"gguf_path,omitempty"`
 	RuntimeSourcePath  string `json:"runtime_source_path"`
 	DefaultWidth       int    `json:"default_width"`
 	DefaultHeight      int    `json:"default_height"`
@@ -35,6 +36,9 @@ type Config struct {
 	DType              string `json:"dtype"`
 	AttnBackend        string `json:"attn_backend"`
 	VRAMMode           string `json:"vram_mode"`
+	DevicePolicy       int    `json:"device_policy"`
+	GPUDevice          string `json:"gpu_device"`
+	GPUDType           string `json:"gpu_dtype"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -49,10 +53,26 @@ func LoadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return Config{}, err
 	}
+	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func (c *Config) ApplyDefaults() {
+	if c.ModelFormat == 0 {
+		c.ModelFormat = int(ModelFormatGGUF)
+	}
+	if c.DevicePolicy == 0 {
+		c.DevicePolicy = int(DevicePolicyGPUOnly)
+	}
+	if strings.TrimSpace(c.GPUDevice) == "" {
+		c.GPUDevice = "cuda"
+	}
+	if strings.TrimSpace(c.GPUDType) == "" {
+		c.GPUDType = "bfloat16"
+	}
 }
 
 func (c Config) Validate() error {
@@ -70,7 +90,6 @@ func (c Config) Validate() error {
 		"editing_script":      c.EditingScript,
 		"vqa_script":          c.VQAScript,
 		"base_model_path":     c.BaseModelPath,
-		"gguf_path":           c.GGUFPath,
 		"runtime_source_path": c.RuntimeSourcePath,
 	}
 	for key, value := range required {
@@ -86,6 +105,20 @@ func (c Config) Validate() error {
 	}
 	if c.DefaultTimeoutSec < 0 {
 		return errors.New("default_timeout_sec must be non-negative")
+	}
+	switch DevicePolicy(c.DevicePolicy) {
+	case DevicePolicyGPUOnly:
+	default:
+		return fmt.Errorf("unsupported device_policy: %d", c.DevicePolicy)
+	}
+	switch ModelFormat(c.ModelFormat) {
+	case ModelFormatDirect:
+	case ModelFormatGGUF:
+		if strings.TrimSpace(c.GGUFPath) == "" {
+			return fmt.Errorf("required config field is empty: %s", "gguf_path")
+		}
+	default:
+		return fmt.Errorf("unsupported model_format: %d", c.ModelFormat)
 	}
 	if pathContains(c.WorkspaceRoot, c.StateDBPath) {
 		return errors.New("state_db_path must not be inside workspace_root")
@@ -125,7 +158,11 @@ func (c Config) EnsureRuntimeDirs() error {
 }
 
 func (c Config) ModelStatus() ModelStatus {
-	for _, path := range []string{c.BaseModelPath, c.GGUFPath, c.RuntimeSourcePath} {
+	paths := []string{c.BaseModelPath, c.RuntimeSourcePath}
+	if ModelFormat(c.ModelFormat) == ModelFormatGGUF {
+		paths = append(paths, c.GGUFPath)
+	}
+	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
 			return ModelMissing

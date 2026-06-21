@@ -1,34 +1,56 @@
 ARG GO_BUILD_IMAGE=golang:1.24-bookworm
-ARG NAS_AI_TORCH_ROCM_IMAGE=nas-ai-torch-rocm:torch-rocm6.3
+ARG NAS_AI_TORCH_ROCM_IMAGE=nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13
 FROM ${GO_BUILD_IMAGE} AS api-build
+ARG GOPROXY=https://goproxy.cn,direct
 WORKDIR /src
 COPY go.mod go.sum* ./
-RUN go mod download
+RUN GOPROXY="${GOPROXY}" go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sensenova-u1-runtime ./cmd/runtime
+RUN GOPROXY="${GOPROXY}" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sensenova-u1-runtime ./cmd/runtime
 
 FROM ${NAS_AI_TORCH_ROCM_IMAGE}
 
-ARG APP_VERSION
+ARG RUNTIME_IMAGE_VERSION
 LABEL org.nas.image.layer="sensenova-u1-runtime"
 LABEL org.nas.image.component="ai.sensenova-u1"
-LABEL org.nas.image.version="${APP_VERSION}"
+LABEL org.nas.image.version="${RUNTIME_IMAGE_VERSION}"
 LABEL org.nas.capability.health_contract="1"
 
 ENV PATH=/opt/venv/bin:$PATH
 
 ARG PIP_INDEX_URL=https://pypi.org/simple
+COPY python-requirements.lock /tmp/sensenova-u1-python-requirements.lock
 RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
-    accelerate \
-    diffusers \
-    einops \
-    gguf \
-    pillow \
-    protobuf \
-    safetensors \
-    sentencepiece \
-    transformers
+    -r /tmp/sensenova-u1-python-requirements.lock
+RUN test -x /opt/venv/bin/python \
+    && printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python3 "$@"' > /usr/local/bin/sensenova-python \
+    && chmod 0755 /usr/local/bin/sensenova-python \
+    && /usr/local/bin/sensenova-python - <<'PY'
+import importlib
+import importlib.metadata
+import platform
+
+expected = {
+    "accelerate": "1.10.1",
+    "diffusers": "0.36.0",
+    "gguf": "0.19.0",
+    "torch": "2.9.1+rocm7.2.1.lw.gitff65f5bc",
+    "torchvision": "0.24.0+rocm7.2.1.gitb919bd0c",
+    "transformers": "4.57.1",
+    "triton": "3.5.1+rocm7.2.1.gita272dfa8",
+}
+if platform.python_version() != "3.12.13":
+    raise SystemExit(f"python={platform.python_version()} expected=3.12.13")
+for module, version in expected.items():
+    importlib.import_module(module)
+    actual = importlib.metadata.version(module)
+    if actual != version:
+        raise SystemExit(f"{module}={actual} expected={version}")
+import torch
+if not torch.version.hip.startswith("7.2.53211"):
+    raise SystemExit(f"torch.version.hip={torch.version.hip} expected prefix=7.2.53211")
+PY
 
 COPY --from=api-build /out/sensenova-u1-runtime /sensenova-u1-runtime
 WORKDIR /runtime/SenseNova-U1

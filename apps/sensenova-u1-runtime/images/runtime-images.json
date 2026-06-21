@@ -3,34 +3,45 @@
   "images": [
     {
       "id": "nas-ai-rocm-base",
-      "tag": "rocm-6.3",
-      "image": "nas-ai-rocm-base:rocm-6.3",
-      "tar": "nas-ai-rocm-base_rocm-6.3.tar",
+      "tag": "rocm-7.2.1-python3.12.13",
+      "image": "nas-ai-rocm-base:rocm-7.2.1-python3.12.13",
+      "tar": "nas-ai-rocm-base_rocm-7.2.1-python3.12.13.tar",
       "dockerfile": "ai-runtimes/images/rocm-base/Dockerfile",
       "build_args": {
-        "ROCM_RUNTIME_IMAGE": "rocm/dev-ubuntu-22.04:6.3"
+        "ROCM_RUNTIME_IMAGE": "rocm/dev-ubuntu-24.04:7.2.1",
+        "PYTHON_VERSION": "3.12.13"
       }
     },
     {
       "id": "nas-ai-torch-rocm",
-      "tag": "torch-rocm6.3",
-      "image": "nas-ai-torch-rocm:torch-rocm6.3",
-      "tar": "nas-ai-torch-rocm_torch-rocm6.3.tar",
+      "tag": "torch2.9.1-rocm7.2.1-python3.12.13",
+      "image": "nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13",
+      "tar": "nas-ai-torch-rocm_torch2.9.1-rocm7.2.1-python3.12.13.tar",
       "dockerfile": "ai-runtimes/images/torch-rocm/Dockerfile",
       "build_args": {
-        "NAS_AI_ROCM_BASE_IMAGE": "nas-ai-rocm-base:rocm-6.3",
-        "TORCH_ROCM_INDEX_URL": "https://download.pytorch.org/whl/rocm6.3"
+        "NAS_AI_ROCM_BASE_IMAGE": "nas-ai-rocm-base:rocm-7.2.1-python3.12.13",
+        "PYTHON_VERSION": "3.12.13",
+        "TORCH_VERSION": "2.9.1+rocm7.2.1.lw.gitff65f5bc",
+        "TORCHVISION_VERSION": "0.24.0+rocm7.2.1.gitb919bd0c",
+        "TRITON_VERSION": "3.5.1+rocm7.2.1.gita272dfa8",
+        "TORCH_WHEEL_URL": "https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1.lw.gitff65f5bc-cp312-cp312-linux_x86_64.whl",
+        "TORCHVISION_WHEEL_URL": "https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torchvision-0.24.0%2Brocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl",
+        "TRITON_WHEEL_URL": "https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/triton-3.5.1%2Brocm7.2.1.gita272dfa8-cp312-cp312-linux_x86_64.whl",
+        "TORCH_WHEEL_FILE": "torch-2.9.1+rocm7.2.1.lw.gitff65f5bc-cp312-cp312-linux_x86_64.whl",
+        "TORCHVISION_WHEEL_FILE": "torchvision-0.24.0+rocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl",
+        "TRITON_WHEEL_FILE": "triton-3.5.1+rocm7.2.1.gita272dfa8-cp312-cp312-linux_x86_64.whl"
       }
     },
     {
       "id": "nas-ai-sensenova-u1-runtime",
-      "tag": "202606.15",
-      "image": "nas-ai-sensenova-u1-runtime:202606.15",
-      "tar": "nas-ai-sensenova-u1-runtime_202606.15.tar",
+      "tag": "202606.31",
+      "image": "nas-ai-sensenova-u1-runtime:202606.31",
+      "tar": "nas-ai-sensenova-u1-runtime_202606.31.tar",
       "dockerfile": "Dockerfile.rocm",
       "build_args": {
-        "APP_VERSION": "202606.15",
-        "NAS_AI_TORCH_ROCM_IMAGE": "nas-ai-torch-rocm:torch-rocm6.3"
+        "GOPROXY": "https://goproxy.cn,direct",
+        "RUNTIME_IMAGE_VERSION": "202606.31",
+        "NAS_AI_TORCH_ROCM_IMAGE": "nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13"
       }
     }
   ]

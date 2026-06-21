@@ -30,6 +30,14 @@ const (
 	FileRoleRuntimeSource
 )
 
+type ModelFormat int
+
+const (
+	ModelFormatUnknown ModelFormat = iota
+	ModelFormatDirect
+	ModelFormatGGUF
+)
+
 type CapabilityRuntimeStatus int
 
 const (

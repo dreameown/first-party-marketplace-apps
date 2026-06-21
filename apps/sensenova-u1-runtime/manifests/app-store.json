@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "ai",
   "icon": "sparkles",
-  "version": "202606.17",
+  "version": "202606.31",
   "size": "ROCm/Torch layered runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
@@ -27,9 +27,9 @@
     "continueScript": "scripts/continue-install.sh",
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.17.tar.gz",
-    "installerPackageSha256": "5b62ac057f35aae2ebecb9e3eb6502fe2ddad6c8286ba4e85a9fe342e8db729d",
-    "installerPackageVersion": "202606.17",
+    "installerPackageUrl": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.31.tar.gz",
+    "installerPackageSha256": "d94beab789e446d85c17b4d3b0c797e81b11bec0cc297b0815051b0eb5b92207",
+    "installerPackageVersion": "202606.31",
     "installerPackageArchiveType": 1,
     "sourceProfiles": {
       "cn": {
@@ -37,18 +37,18 @@
         "dockerImageRegistryPrefix": "docker.nexusgen.one/sensenova",
         "dockerImagePrefix": "docker.nexusgen.one/dockerhub",
         "dockerInsecureRegistries": [],
-        "rocmRuntimeImage": "docker.nexusgen.one/dockerhub/rocm/dev-ubuntu-22.04:6.3",
+        "rocmRuntimeImage": "docker.nexusgen.one/dockerhub/rocm/dev-ubuntu-24.04:7.2.1",
         "goBuildImage": "docker.nexusgen.one/dockerhub/library/golang:1.24-bookworm",
         "pipIndexUrl": "https://pypi.tuna.tsinghua.edu.cn/simple",
-        "torchRocmIndexUrl": "https://mirrors.aliyun.com/pytorch-wheels/rocm6.3"
+        "torchRocmIndexUrl": "https://download.pytorch.org/whl/rocm7.2.1"
       },
       "global": {
         "hfEndpoint": "https://huggingface.co",
         "dockerImagePrefix": "",
-        "rocmRuntimeImage": "rocm/dev-ubuntu-22.04:6.3",
+        "rocmRuntimeImage": "rocm/dev-ubuntu-24.04:7.2.1",
         "goBuildImage": "golang:1.24-bookworm",
         "pipIndexUrl": "https://pypi.org/simple",
-        "torchRocmIndexUrl": "https://download.pytorch.org/whl/rocm6.3"
+        "torchRocmIndexUrl": "https://download.pytorch.org/whl/rocm7.2.1"
       }
     }
   },
@@ -58,11 +58,11 @@
       "type": "installer_package",
       "componentId": "ai.sensenova-u1",
       "platform": "linux",
-      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.17.tar.gz",
-      "sha256": "5b62ac057f35aae2ebecb9e3eb6502fe2ddad6c8286ba4e85a9fe342e8db729d",
+      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.31.tar.gz",
+      "sha256": "d94beab789e446d85c17b4d3b0c797e81b11bec0cc297b0815051b0eb5b92207",
       "required": true,
       "metadata": {
-        "version": "202606.17",
+        "version": "202606.31",
         "archiveType": 1
       }
     },
@@ -70,21 +70,21 @@
       "id": "rocm-base-image",
       "type": "docker_image_registry",
       "componentId": "ai.sensenova-u1",
-      "dockerImage": "nas-ai-rocm-base:rocm-6.3",
+      "dockerImage": "nas-ai-rocm-base:rocm-7.2.1-python3.12.13",
       "required": true
     },
     {
       "id": "torch-rocm-image",
       "type": "docker_image_registry",
       "componentId": "ai.sensenova-u1",
-      "dockerImage": "nas-ai-torch-rocm:torch-rocm6.3",
+      "dockerImage": "nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13",
       "required": true
     },
     {
       "id": "runtime-image",
       "type": "docker_image_registry",
       "componentId": "ai.sensenova-u1",
-      "dockerImage": "nas-ai-sensenova-u1-runtime:202606.15",
+      "dockerImage": "nas-ai-sensenova-u1-runtime:202606.31",
       "required": true
     }
   ],

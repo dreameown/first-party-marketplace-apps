@@ -1,17 +1,82 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 
+SENSENOVA_U1_APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
 sensenova_log() { echo "[sensenova-u1] $*"; }
 sensenova_warn() { echo "[sensenova-u1][warn] $*" >&2; }
 sensenova_die() { echo "[sensenova-u1][error] $*" >&2; exit 1; }
 
 sensenova_docker_login_registry() {
   local registry="${NAS_SENSENOVA_U1_REGISTRY_HOST:-docker.nexusgen.one}"
-  source "${ROOT}/scripts/nas-docker-registry-auth.sh"
+  if sensenova_declared_images_available_locally; then
+    return 0
+  fi
+  local first_declared_image
+  first_declared_image="$(sensenova_first_declared_image)"
+  source "${SENSENOVA_U1_APP_ROOT}/scripts/nas-docker-registry-auth.sh"
   nas_docker_registry_login \
     "${registry}" \
-    "${registry}/sensenova/nas-ai-rocm-base:rocm-6.3" \
+    "${registry}/sensenova/${first_declared_image}" \
     "NAS_SENSENOVA_U1"
+}
+
+sensenova_first_declared_image() {
+  local manifest_path="${SENSENOVA_U1_APP_ROOT}/images/runtime-images.json"
+  python3 - "${manifest_path}" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    data = json.load(handle)
+for item in data.get("images") or []:
+    image = str(item.get("image") or "").strip()
+    if image:
+        print(image)
+        raise SystemExit(0)
+raise SystemExit("runtime image manifest does not declare any image")
+PY
+}
+
+sensenova_declared_images_available_locally() {
+  local manifest_path="${SENSENOVA_U1_APP_ROOT}/images/runtime-images.json"
+  local images=()
+  mapfile -t images < <(python3 - "${manifest_path}" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    data = json.load(handle)
+for item in data.get("images") or []:
+    image = str(item.get("image") or "").strip()
+    if image:
+        print(image)
+PY
+)
+  local image
+  for image in "${images[@]}"; do
+    docker image inspect "${image}" >/dev/null 2>&1 || return 1
+  done
+  [[ "${#images[@]}" -gt 0 ]]
+}
+
+sensenova_declared_runtime_image() {
+  local manifest_path="${SENSENOVA_U1_APP_ROOT}/images/runtime-images.json"
+  python3 - "${manifest_path}" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as handle:
+    data = json.load(handle)
+for item in data.get("images") or []:
+    if item.get("id") == "nas-ai-sensenova-u1-runtime":
+        image = str(item.get("image") or "").strip()
+        if image:
+            print(image)
+            raise SystemExit(0)
+raise SystemExit("runtime image declaration is missing")
+PY
 }
 
 sensenova_read_nas_config_exports() {
@@ -72,7 +137,6 @@ keys = [
     "NAS_DOWNLOAD_MANAGER_URL",
     "NAS_DOWNLOAD_MANAGER_TOKEN",
     "NAS_SOURCE_PROFILE",
-    "NAS_SENSENOVA_U1_IMAGE",
     "NAS_SENSENOVA_U1_REGISTRY_HOST",
     "NAS_SENSENOVA_U1_REGISTRY_USERNAME",
     "NAS_SENSENOVA_U1_REGISTRY_PASSWORD",
@@ -80,8 +144,11 @@ keys = [
     "NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX",
     "NAS_SENSENOVA_U1_ALLOW_IMAGE_PULL",
     "NAS_SENSENOVA_U1_ALLOW_IMAGE_BUILD",
+    "NAS_SENSENOVA_U1_MODEL_FORMAT",
+    "NAS_SENSENOVA_U1_GPU_DTYPE",
     "NAS_SENSENOVA_U1_HF_ENDPOINT",
     "NAS_SENSENOVA_U1_GGUF_REPO",
+    "NAS_SENSENOVA_U1_GGUF_REVISION",
     "NAS_SENSENOVA_U1_GGUF_FILENAME",
     "NAS_SENSENOVA_U1_BASE_REPO",
     "NAS_SENSENOVA_U1_BASE_REVISION",
@@ -91,7 +158,9 @@ keys = [
     "NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE",
     "NAS_SENSENOVA_U1_GO_BUILD_IMAGE",
     "NAS_SENSENOVA_U1_PIP_INDEX_URL",
-    "NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL",
+    "NAS_SENSENOVA_U1_TORCH_WHEEL_URL",
+    "NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL",
+    "NAS_SENSENOVA_U1_TRITON_WHEEL_URL",
     "NAS_SENSENOVA_U1_GGUF_SOURCE_URL",
     "NAS_SENSENOVA_U1_GGUF_SHA256",
     "NAS_SENSENOVA_U1_BASE_SOURCE_URL",
@@ -151,71 +220,42 @@ sensenova_normalize_source_profile() {
   esac
 }
 
-sensenova_hf_url() {
-  local repo="$1"
-  local revision="$2"
-  local file="$3"
-  local endpoint="${NAS_SENSENOVA_U1_HF_ENDPOINT:-}"
-  if [[ -z "${endpoint}" ]]; then
-    if [[ "$(sensenova_normalize_source_profile)" == "cn" ]]; then
-      endpoint="https://hf-mirror.com"
-    else
-      endpoint="https://huggingface.co"
-    fi
-  fi
-  python3 - "${endpoint}" "${repo}" "${revision}" "${file}" <<'PY'
-import sys
-from urllib.parse import quote
-endpoint, repo, revision, filename = sys.argv[1:5]
-endpoint = endpoint.rstrip("/")
-print(f"{endpoint}/{repo}/resolve/{quote(revision, safe='')}/{quote(filename, safe='/')}")
-PY
+sensenova_validate_locked_model_contract() {
+  case "${NAS_SENSENOVA_U1_GGUF_SOURCE_URL:-}" in
+    *"/resolve/main/"*|*"/resolve/master/"*)
+      sensenova_die "NAS_SENSENOVA_U1_GGUF_SOURCE_URL must not use a floating branch"
+      ;;
+  esac
+  case "${NAS_SENSENOVA_U1_BASE_SOURCE_URL:-}" in
+    *"revision=main"*|*"revision=master"*|*"revision=latest"*|*"revision=HEAD"*)
+      sensenova_die "NAS_SENSENOVA_U1_BASE_SOURCE_URL must not use a floating revision"
+      ;;
+  esac
+  case "${NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL:-}" in
+    *"/refs/heads/"*|*"main.tar.gz"|*"master.tar.gz")
+      sensenova_die "NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL must point to a pinned source archive"
+      ;;
+  esac
 }
 
-sensenova_hf_snapshot_url() {
-  local repo="$1"
-  local revision="$2"
-  shift 2
-  local endpoint="${NAS_SENSENOVA_U1_HF_ENDPOINT:-}"
-  if [[ -z "${endpoint}" ]]; then
-    if [[ "$(sensenova_normalize_source_profile)" == "cn" ]]; then
-      endpoint="https://hf-mirror.com"
-    else
-      endpoint="https://huggingface.co"
-    fi
-  fi
-  python3 - "${endpoint}" "${repo}" "${revision}" "$@" <<'PY'
-import sys
-from urllib.parse import urlencode
-endpoint, repo, revision = sys.argv[1:4]
-allow_patterns = [item for item in sys.argv[4:] if item]
-query_values = {"endpoint": endpoint.rstrip("/"), "revision": revision}
-if allow_patterns:
-    query_values["allow_patterns"] = ",".join(allow_patterns)
-query = urlencode(query_values)
-print(f"hf://{repo}?{query}")
-PY
+sensenova_model_format() {
+  case "${NAS_SENSENOVA_U1_MODEL_FORMAT:-2}" in
+    1|direct|direct-gpu)
+      printf '1\n'
+      ;;
+    2|gguf|gguf-rocm)
+      printf '2\n'
+      ;;
+    *)
+      sensenova_die "NAS_SENSENOVA_U1_MODEL_FORMAT must be 1 (direct) or 2 (gguf)"
+      ;;
+  esac
 }
 
 sensenova_apply_source_defaults() {
   local profile
   profile="$(sensenova_normalize_source_profile)"
   export NAS_SOURCE_PROFILE="${profile}"
-
-  local gguf_repo="${NAS_SENSENOVA_U1_GGUF_REPO:-smthem/SenseNova-U1-8B-MoT-Merger-gguf}"
-  local gguf_file="${NAS_SENSENOVA_U1_GGUF_FILENAME:-SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf}"
-  local base_repo="${NAS_SENSENOVA_U1_BASE_REPO:-sensenova/SenseNova-U1-8B-MoT}"
-  local base_revision="${NAS_SENSENOVA_U1_BASE_REVISION:-main}"
-  local base_allow_patterns=(
-    "config.json"
-    "tokenizer_config.json"
-    "special_tokens_map.json"
-    "added_tokens.json"
-    "chat_template.jinja"
-    "merges.txt"
-    "vocab.json"
-    "model.safetensors.index.json"
-  )
 
   if [[ -z "${NAS_SENSENOVA_U1_HF_ENDPOINT:-}" ]]; then
     if [[ "${profile}" == "cn" ]]; then
@@ -224,29 +264,32 @@ sensenova_apply_source_defaults() {
       export NAS_SENSENOVA_U1_HF_ENDPOINT="https://huggingface.co"
     fi
   fi
-  export NAS_SENSENOVA_U1_GGUF_SOURCE_URL="${NAS_SENSENOVA_U1_GGUF_SOURCE_URL:-$(sensenova_hf_url "${gguf_repo}" main "${gguf_file}")}"
-  export NAS_SENSENOVA_U1_BASE_SOURCE_URL="${NAS_SENSENOVA_U1_BASE_SOURCE_URL:-$(sensenova_hf_snapshot_url "${base_repo}" "${base_revision}" "${base_allow_patterns[@]}")}"
 
   if [[ -z "${NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL:-}" ]]; then
-    if [[ "${profile}" == "cn" ]]; then
-      export NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL="${NAS_SENSENOVA_U1_RUNTIME_SOURCE_CN_URL:-https://ghfast.top/https://github.com/OpenSenseNova/SenseNova-U1/archive/refs/heads/main.tar.gz}"
-    else
-      export NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL="${NAS_SENSENOVA_U1_RUNTIME_SOURCE_GLOBAL_URL:-https://github.com/OpenSenseNova/SenseNova-U1/archive/refs/heads/main.tar.gz}"
+    if [[ "${profile}" == "cn" && -n "${NAS_SENSENOVA_U1_RUNTIME_SOURCE_CN_URL:-}" ]]; then
+      export NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL="${NAS_SENSENOVA_U1_RUNTIME_SOURCE_CN_URL}"
+    elif [[ "${profile}" != "cn" && -n "${NAS_SENSENOVA_U1_RUNTIME_SOURCE_GLOBAL_URL:-}" ]]; then
+      export NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL="${NAS_SENSENOVA_U1_RUNTIME_SOURCE_GLOBAL_URL}"
     fi
   fi
+  sensenova_validate_locked_model_contract
 
   if [[ "${profile}" == "cn" ]]; then
     export NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-docker.nexusgen.one/sensenova}"
     export NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-docker.nexusgen.one/dockerhub}"
-    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-docker.nexusgen.one/dockerhub/rocm/dev-ubuntu-22.04:6.3}"
+    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-docker.nexusgen.one/dockerhub/rocm/dev-ubuntu-24.04:7.2.1}"
     export NAS_SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-docker.nexusgen.one/dockerhub/library/golang:1.24-bookworm}"
     export NAS_SENSENOVA_U1_PIP_INDEX_URL="${NAS_SENSENOVA_U1_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
-    export NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-https://mirrors.aliyun.com/pytorch-wheels/rocm6.3}"
+    export NAS_SENSENOVA_U1_TORCH_WHEEL_URL="${NAS_SENSENOVA_U1_TORCH_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1.lw.gitff65f5bc-cp312-cp312-linux_x86_64.whl}"
+    export NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL="${NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torchvision-0.24.0%2Brocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl}"
+    export NAS_SENSENOVA_U1_TRITON_WHEEL_URL="${NAS_SENSENOVA_U1_TRITON_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/triton-3.5.1%2Brocm7.2.1.gita272dfa8-cp312-cp312-linux_x86_64.whl}"
   else
-    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-rocm/dev-ubuntu-22.04:6.3}"
+    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-rocm/dev-ubuntu-24.04:7.2.1}"
     export NAS_SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-golang:1.24-bookworm}"
     export NAS_SENSENOVA_U1_PIP_INDEX_URL="${NAS_SENSENOVA_U1_PIP_INDEX_URL:-https://pypi.org/simple}"
-    export NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-https://download.pytorch.org/whl/rocm6.3}"
+    export NAS_SENSENOVA_U1_TORCH_WHEEL_URL="${NAS_SENSENOVA_U1_TORCH_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1.lw.gitff65f5bc-cp312-cp312-linux_x86_64.whl}"
+    export NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL="${NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torchvision-0.24.0%2Brocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl}"
+    export NAS_SENSENOVA_U1_TRITON_WHEEL_URL="${NAS_SENSENOVA_U1_TRITON_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/triton-3.5.1%2Brocm7.2.1.gita272dfa8-cp312-cp312-linux_x86_64.whl}"
   fi
 }
 
@@ -275,8 +318,9 @@ sensenova_resolve_paths() {
   export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST}/runtime-source/SenseNova-U1"
   export SENSENOVA_U1_STATE_HOST="${state_root}"
   export SENSENOVA_U1_CONFIG_HOST="${SENSENOVA_U1_STATE_HOST}/config/runtime.json"
-  export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.15}"
-  export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}"
+  export SENSENOVA_U1_IMAGE="$(sensenova_declared_runtime_image)"
+  export SENSENOVA_U1_MODEL_FORMAT="$(sensenova_model_format)"
+  export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13}"
   export SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-${SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-}}"
   export SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-${SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-}}"
   export SENSENOVA_U1_ALLOW_IMAGE_PULL="${NAS_SENSENOVA_U1_ALLOW_IMAGE_PULL:-${SENSENOVA_U1_ALLOW_IMAGE_PULL:-1}}"
@@ -284,7 +328,9 @@ sensenova_resolve_paths() {
   export SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-}"
   export SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-}"
   export SENSENOVA_U1_PIP_INDEX_URL="${NAS_SENSENOVA_U1_PIP_INDEX_URL:-}"
-  export SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${NAS_SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-}"
+  export SENSENOVA_U1_TORCH_WHEEL_URL="${NAS_SENSENOVA_U1_TORCH_WHEEL_URL:-}"
+  export SENSENOVA_U1_TORCHVISION_WHEEL_URL="${NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL:-}"
+  export SENSENOVA_U1_TRITON_WHEEL_URL="${NAS_SENSENOVA_U1_TRITON_WHEEL_URL:-}"
 }
 
 sensenova_prepare_compose_env() {
@@ -322,6 +368,7 @@ sensenova_export_compose_env() {
   export SENSENOVA_U1_STATE_HOST
   export SENSENOVA_U1_SOURCE_HOST
   export SENSENOVA_U1_IMAGE
+  export SENSENOVA_U1_MODEL_FORMAT
   export SENSENOVA_U1_DRI_CARD_GID="${SENSENOVA_U1_DRI_CARD_GID:-44}"
   export SENSENOVA_U1_DRI_RENDER_GID="${SENSENOVA_U1_DRI_RENDER_GID:-992}"
   export NAS_AI_TORCH_ROCM_IMAGE
@@ -329,7 +376,9 @@ sensenova_export_compose_env() {
   export SENSENOVA_U1_ROCM_RUNTIME_IMAGE
   export SENSENOVA_U1_GO_BUILD_IMAGE
   export SENSENOVA_U1_PIP_INDEX_URL
-  export SENSENOVA_U1_TORCH_ROCM_INDEX_URL
+  export SENSENOVA_U1_TORCH_WHEEL_URL
+  export SENSENOVA_U1_TORCHVISION_WHEEL_URL
+  export SENSENOVA_U1_TRITON_WHEEL_URL
 }
 
 sensenova_export_compose_stop_fallback_env() {
@@ -339,15 +388,18 @@ sensenova_export_compose_stop_fallback_env() {
   export SENSENOVA_U1_MODEL_ROOT_HOST="${SENSENOVA_U1_MODEL_ROOT_HOST:-${fallback_root}/models}"
   export SENSENOVA_U1_WORKSPACE_HOST="${SENSENOVA_U1_WORKSPACE_HOST:-${fallback_root}/workspace}"
   export SENSENOVA_U1_SOURCE_HOST="${SENSENOVA_U1_SOURCE_HOST:-${fallback_root}/source}"
-  export SENSENOVA_U1_IMAGE="${SENSENOVA_U1_IMAGE:-${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.15}}"
-  export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch-rocm6.3}"
+  export SENSENOVA_U1_IMAGE="${SENSENOVA_U1_IMAGE:-$(sensenova_declared_runtime_image)}"
+  export SENSENOVA_U1_MODEL_FORMAT="${SENSENOVA_U1_MODEL_FORMAT:-2}"
+  export NAS_AI_TORCH_ROCM_IMAGE="${NAS_AI_TORCH_ROCM_IMAGE:-nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13}"
   export SENSENOVA_U1_DRI_CARD_GID="${SENSENOVA_U1_DRI_CARD_GID:-44}"
   export SENSENOVA_U1_DRI_RENDER_GID="${SENSENOVA_U1_DRI_RENDER_GID:-992}"
   export SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-}"
   export SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-}"
   export SENSENOVA_U1_GO_BUILD_IMAGE="${SENSENOVA_U1_GO_BUILD_IMAGE:-}"
   export SENSENOVA_U1_PIP_INDEX_URL="${SENSENOVA_U1_PIP_INDEX_URL:-}"
-  export SENSENOVA_U1_TORCH_ROCM_INDEX_URL="${SENSENOVA_U1_TORCH_ROCM_INDEX_URL:-}"
+  export SENSENOVA_U1_TORCH_WHEEL_URL="${SENSENOVA_U1_TORCH_WHEEL_URL:-}"
+  export SENSENOVA_U1_TORCHVISION_WHEEL_URL="${SENSENOVA_U1_TORCHVISION_WHEEL_URL:-}"
+  export SENSENOVA_U1_TRITON_WHEEL_URL="${SENSENOVA_U1_TRITON_WHEEL_URL:-}"
 }
 
 sensenova_wait_runtime_health_contract() {
@@ -428,6 +480,8 @@ import os
 import sys
 
 path = sys.argv[1]
+model_format = int(os.environ.get("SENSENOVA_U1_MODEL_FORMAT", "2"))
+device_policy = int(os.environ.get("NAS_SENSENOVA_U1_DEVICE_POLICY", "1"))
 data = {
     "service_name": "sensenova-u1-runtime",
     "socket_path": "/run/nas/sensenova-u1/runtime.sock",
@@ -437,11 +491,12 @@ data = {
     "state_db_path": "/state/tasks/tasks.sqlite",
     "log_dir": "/state/logs",
     "output_dir": "/workspace/outputs",
-    "python_bin": "/opt/venv/bin/python",
+    "python_bin": "/usr/local/bin/sensenova-python",
     "sensenova_home": "/runtime/SenseNova-U1",
     "t2i_script": "/runtime/SenseNova-U1/examples/t2i/inference.py",
     "editing_script": "/runtime/SenseNova-U1/examples/editing/inference.py",
     "vqa_script": "/runtime/SenseNova-U1/examples/vqa/inference.py",
+    "model_format": model_format,
     "base_model_path": "/models/sensenova-u1/base",
     "gguf_path": "/models/sensenova-u1/gguf/SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf",
     "runtime_source_path": "/runtime/SenseNova-U1",
@@ -450,10 +505,13 @@ data = {
     "default_steps": 8,
     "default_seed": 42,
     "default_timeout_sec": 0,
-    "device": "cuda",
-    "dtype": "bfloat16",
-    "attn_backend": "sdpa",
-    "vram_mode": "balanced",
+    "device": os.environ.get("NAS_SENSENOVA_U1_DEVICE", "cuda"),
+    "dtype": os.environ.get("NAS_SENSENOVA_U1_DTYPE", "bfloat16"),
+    "attn_backend": os.environ.get("NAS_SENSENOVA_U1_ATTN_BACKEND", "sdpa"),
+    "vram_mode": os.environ.get("NAS_SENSENOVA_U1_VRAM_MODE", "full"),
+    "device_policy": device_policy,
+    "gpu_device": os.environ.get("NAS_SENSENOVA_U1_GPU_DEVICE", "cuda"),
+    "gpu_dtype": os.environ.get("NAS_SENSENOVA_U1_GPU_DTYPE", "bfloat16"),
 }
 with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f, ensure_ascii=False, indent=2)
@@ -546,10 +604,39 @@ with urllib.request.urlopen(req, timeout=8) as resp:
 PY
 }
 
+sensenova_enqueue_request_downloads() {
+  local request_path="$1"
+  [[ -f "${request_path}" ]] || return 0
+  while IFS=$'\t' read -r role source_url dest_path sha256; do
+    [[ -n "${role}" ]] || continue
+    sensenova_enqueue_download "${role}" "${source_url}" "${dest_path}" "${sha256}" "${request_path}" || true
+  done < <(python3 - "${request_path}" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+for item in payload.get("items", []):
+    if item.get("ready"):
+        continue
+    source_url = str(item.get("source_url") or "").strip()
+    if not source_url:
+        continue
+    role = int(item.get("role") or 0)
+    dest_path = str(item.get("dest_path") or "").strip()
+    sha256 = str(item.get("sha256") or "").strip()
+    if role and dest_path:
+        print(f"{role}\t{source_url}\t{dest_path}\t{sha256}")
+PY
+)
+}
+
 sensenova_model_assets_ready() {
-  local gguf="${SENSENOVA_U1_MODEL_ROOT_HOST}/gguf/SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf"
   local source="${SENSENOVA_U1_SOURCE_HOST}"
-  [[ -s "${gguf}" && -d "${source}" ]] && sensenova_base_assets_ready
+  local gguf="${SENSENOVA_U1_MODEL_ROOT_HOST}/gguf/SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf"
+  [[ -d "${source}" ]] || return 1
+  [[ -s "${gguf}" ]] || return 1
+  sensenova_base_assets_ready || return 1
 }
 
 sensenova_base_assets_ready() {
@@ -592,65 +679,159 @@ sensenova_unpack_downloaded_archives() {
 
 sensenova_prepare_missing_assets() {
   local request_path="${SENSENOVA_U1_STATE_HOST}/model-download-request.json"
+  local manifest_path="${SENSENOVA_U1_APP_ROOT}/manifests/model-requirements.json"
   mkdir -p "${SENSENOVA_U1_MODEL_ROOT_HOST}/gguf" \
     "${SENSENOVA_U1_MODEL_ROOT_HOST}/runtime-source" \
     "${SENSENOVA_U1_STATE_HOST}"
-  python3 - "${request_path}" "${SENSENOVA_U1_MODEL_ROOT_HOST}" "${SENSENOVA_U1_SOURCE_HOST}" <<'PY'
+  python3 - "${request_path}" "${manifest_path}" "${SENSENOVA_U1_MODEL_ROOT_HOST}" "${SENSENOVA_U1_SOURCE_HOST}" "${NAS_SOURCE_PROFILE:-cn}" <<'PY'
 import json
 import os
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote, urlencode
 
-request_path, model_root, source_host = sys.argv[1:4]
-base_allow_patterns = [
-    "config.json",
-    "tokenizer_config.json",
-    "special_tokens_map.json",
-    "added_tokens.json",
-    "chat_template.jinja",
-    "merges.txt",
-    "vocab.json",
-    "model.safetensors.index.json",
-]
-base_root = os.path.join(model_root, "base")
+request_path, manifest_path, model_root, source_host, source_profile = sys.argv[1:6]
+source_profile = "global" if source_profile in ("global", "overseas", "official") else "cn"
+
+with open(manifest_path, "r", encoding="utf-8") as handle:
+    manifest = json.load(handle)
+
+def config_value(key):
+    if not key:
+        return ""
+    return str(os.environ.get(key, "")).strip()
+
+def is_floating_revision(value):
+    return value in ("", "main", "master", "latest", "HEAD") or value.startswith("refs/heads/")
+
+def require_pinned_revision(key, value):
+    if is_floating_revision(value):
+        raise SystemExit(f"{key} must be a pinned immutable revision, got: {value or '<empty>'}")
+
+def hf_endpoint(file_def):
+    endpoint = config_value(file_def.get("endpoint_key"))
+    if endpoint:
+        return endpoint.rstrip("/")
+    if source_profile == "cn":
+        return "https://hf-mirror.com"
+    return "https://huggingface.co"
+
+def hf_file_url(file_def, revision):
+    endpoint = hf_endpoint(file_def)
+    repo = str(file_def.get("default_repo") or "").strip()
+    filename = config_value("NAS_SENSENOVA_U1_GGUF_FILENAME") or str(file_def.get("default_filename") or "").strip()
+    return f"{endpoint}/{repo}/resolve/{quote(revision, safe='')}/{quote(filename, safe='/')}"
+
+def hf_snapshot_url(file_def, revision):
+    endpoint = hf_endpoint(file_def)
+    repo = str(file_def.get("default_repo") or "").strip()
+    allow_patterns = [str(item) for item in file_def.get("allow_patterns") or [] if str(item)]
+    query = {"endpoint": endpoint, "revision": revision}
+    if allow_patterns:
+        query["allow_patterns"] = ",".join(allow_patterns)
+    return f"hf://{repo}?{urlencode(query)}"
+
+def manifest_dest_path(file_path, target_root):
+    text = str(file_path or "").strip().lstrip("/")
+    root = str(target_root or "").strip().strip("/")
+    if root and text == root:
+        rel = ""
+    elif root and text.startswith(root + "/"):
+        rel = text[len(root) + 1:]
+    else:
+        rel = text
+    return str(Path(model_root, rel))
+
+def file_ready(path):
+    return os.path.exists(path) and os.path.getsize(path) > 0
+
 def files_ready(root, files):
     for item in files:
-        path = os.path.join(root, item)
-        if not os.path.exists(path) or os.path.getsize(path) <= 0:
+        path = os.path.join(root, str(item))
+        if not file_ready(path):
             return False
     return True
 
-base_ready = files_ready(base_root, base_allow_patterns)
-items = [
-    {
-        "role": 1,
-        "source_url": os.environ.get("NAS_SENSENOVA_U1_GGUF_SOURCE_URL", ""),
-        "sha256": os.environ.get("NAS_SENSENOVA_U1_GGUF_SHA256", ""),
-        "dest_path": os.path.join(model_root, "gguf", "SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf"),
-        "ready": os.path.getsize(os.path.join(model_root, "gguf", "SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf")) > 0 if os.path.exists(os.path.join(model_root, "gguf", "SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf")) else False,
-    },
-    {
-        "role": 2,
-        "download_type": 2,
-        "source_url": os.environ.get("NAS_SENSENOVA_U1_BASE_SOURCE_URL", ""),
-        "sha256": os.environ.get("NAS_SENSENOVA_U1_BASE_SHA256", ""),
-        "dest_path": base_root,
-        "allow_patterns": base_allow_patterns,
-        "ready": base_ready,
-    },
-    {
-        "role": 3,
-        "download_type": 3,
-        "source_url": os.environ.get("NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL", ""),
-        "sha256": os.environ.get("NAS_SENSENOVA_U1_RUNTIME_SOURCE_SHA256", ""),
-        "dest_path": os.path.join(model_root, "runtime-source.tar.gz"),
-        "extract_to": source_host,
-        "ready": os.path.isdir(source_host),
-    },
-]
+def resolve_source_url(file_def, missing_config_keys):
+    source_url_key = file_def.get("source_url_key")
+    source_url = config_value(source_url_key)
+    if source_url:
+        return source_url
+
+    if source_profile == "cn":
+        profile_key = file_def.get("cn_source_url_key")
+    else:
+        profile_key = file_def.get("global_source_url_key")
+    profile_url = config_value(profile_key)
+    if profile_url:
+        return profile_url
+
+    revision_key = file_def.get("revision_key")
+    revision = config_value(revision_key)
+    default_repo = str(file_def.get("default_repo") or "").strip()
+    if default_repo and revision:
+        require_pinned_revision(revision_key, revision)
+        if int(file_def.get("download_type") or 0) == 2:
+            return hf_snapshot_url(file_def, revision)
+        return hf_file_url(file_def, revision)
+
+    if default_repo and revision_key:
+        missing_config_keys.add(str(revision_key))
+    elif profile_key:
+        missing_config_keys.add(str(profile_key))
+    elif source_url_key:
+        missing_config_keys.add(str(source_url_key))
+    return ""
+
+def resolve_sha256(file_def, missing_config_keys):
+    key = file_def.get("sha256_key")
+    value = config_value(key)
+    if not value and file_def.get("require_sha256") and key:
+        missing_config_keys.add(str(key))
+    return value
+
+models = manifest.get("models") or []
+if not models:
+    raise SystemExit("model requirements manifest has no models")
+model = models[0]
+target_root = model.get("target_root") or "system/sensenova-u1"
+missing_config_keys = set()
+items = []
+for file_def in model.get("files") or []:
+    role = int(file_def.get("role") or 0)
+    download_type = int(file_def.get("download_type") or 0)
+    source_url = resolve_source_url(file_def, missing_config_keys)
+    sha256 = resolve_sha256(file_def, missing_config_keys)
+    allow_patterns = [str(item) for item in file_def.get("allow_patterns") or [] if str(item)]
+    if download_type == 3:
+        dest_path = os.path.join(model_root, "runtime-source.tar.gz")
+        ready = os.path.isdir(source_host)
+    else:
+        dest_path = manifest_dest_path(file_def.get("path"), target_root)
+        if download_type == 2:
+            ready = files_ready(dest_path, allow_patterns)
+        else:
+            ready = file_ready(dest_path)
+    item = {
+        "role": role,
+        "download_type": download_type,
+        "source_url": source_url,
+        "sha256": sha256,
+        "dest_path": dest_path,
+        "ready": ready,
+    }
+    if allow_patterns:
+        item["allow_patterns"] = allow_patterns
+    if download_type == 3:
+        item["extract_to"] = source_host
+    items.append(item)
+
 payload = {
     "component_id": "ai.sensenova-u1",
     "status": 0,
+    "config_status": 1 if not missing_config_keys else 2,
+    "missing_config_keys": sorted(missing_config_keys),
     "created_at": datetime.now(timezone.utc).isoformat(),
     "items": items,
 }
@@ -658,14 +839,5 @@ with open(request_path, "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, indent=2)
     f.write("\n")
 PY
-  local gguf="${SENSENOVA_U1_MODEL_ROOT_HOST}/gguf/SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf"
-  if [[ ! -s "${gguf}" ]]; then
-    sensenova_enqueue_download 1 "${NAS_SENSENOVA_U1_GGUF_SOURCE_URL:-}" "${gguf}" "${NAS_SENSENOVA_U1_GGUF_SHA256:-}" "${request_path}" || true
-  fi
-  if ! sensenova_base_assets_ready; then
-    sensenova_enqueue_download 2 "${NAS_SENSENOVA_U1_BASE_SOURCE_URL:-}" "${SENSENOVA_U1_MODEL_ROOT_HOST}/base" "${NAS_SENSENOVA_U1_BASE_SHA256:-}" "${request_path}" || true
-  fi
-  if [[ ! -d "${SENSENOVA_U1_SOURCE_HOST}" ]]; then
-    sensenova_enqueue_download 3 "${NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL:-}" "${SENSENOVA_U1_MODEL_ROOT_HOST}/runtime-source.tar.gz" "${NAS_SENSENOVA_U1_RUNTIME_SOURCE_SHA256:-}" "${request_path}" || true
-  fi
+  sensenova_enqueue_request_downloads "${request_path}"
 }

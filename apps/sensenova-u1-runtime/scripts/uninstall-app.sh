@@ -66,6 +66,25 @@ agent_home_dir() {
   printf '%s\n' "${NEXUSGEN_AGENT_HOME:-${state_dir}/agent-runtime}"
 }
 
+declared_runtime_image() {
+  local manifest_path="${INSTALL_ROOT}/images/runtime-images.json"
+  python3 - "${manifest_path}" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as handle:
+    data = json.load(handle)
+for item in data.get("images") or []:
+    if item.get("id") == "nas-ai-sensenova-u1-runtime":
+        image = str(item.get("image") or "").strip()
+        if image:
+            print(image)
+            raise SystemExit(0)
+raise SystemExit("runtime image declaration is missing")
+PY
+}
+
 deactivate_skill() {
   local target_skill_dir
   target_skill_dir="$(agent_home_dir)/skills/media/sensenova-u1-nas"
@@ -93,7 +112,7 @@ resolve_runtime_paths() {
     export SENSENOVA_U1_WORKSPACE_HOST="${workspace_host_dir}/gpu"
   fi
   export SENSENOVA_U1_STATE_HOST="${state_root}"
-  export SENSENOVA_U1_IMAGE="${NAS_SENSENOVA_U1_IMAGE:-nas-ai-sensenova-u1-runtime:202606.15}"
+  export SENSENOVA_U1_IMAGE="$(declared_runtime_image)"
 }
 
 remove_if_under_known_root() {

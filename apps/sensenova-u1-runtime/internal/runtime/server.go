@@ -86,6 +86,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"runtimeStatus":    runtimeStatus,
 		"capabilityStatus": capabilityStatus,
 		"reasonCode":       reasonCode,
+		"modelFormat":      s.cfg.ModelFormat,
 	})
 }
 

@@ -1,32 +1,49 @@
 {
   "component_id": "ai.sensenova-u1",
   "version": 1,
-  "runtime_image": "nas-ai-sensenova-u1-runtime:202606.15",
+  "runtime_image": "nas-ai-sensenova-u1-runtime:202606.31",
   "status_type": "int",
+  "default_model_format": 2,
+  "model_formats": [
+    {
+      "id": 1,
+      "name": "direct-gpu",
+      "production_default": false
+    },
+    {
+      "id": 2,
+      "name": "gguf-rocm",
+      "production_default": true
+    }
+  ],
   "models": [
     {
-      "id": "sensenova-u1-8b-mot-q4ks",
+      "id": "sensenova-u1-8b-mot",
       "status_type": "int",
       "target_root": "system/sensenova-u1",
       "files": [
         {
           "role": 1,
+          "model_format": 2,
           "download_type": 1,
           "path": "system/sensenova-u1/gguf/SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf",
           "source_url_key": "NAS_SENSENOVA_U1_GGUF_SOURCE_URL",
           "default_repo": "smthem/SenseNova-U1-8B-MoT-Merger-gguf",
+          "revision_key": "NAS_SENSENOVA_U1_GGUF_REVISION",
           "default_filename": "SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf",
           "endpoint_key": "NAS_SENSENOVA_U1_HF_ENDPOINT",
           "sha256_key": "NAS_SENSENOVA_U1_GGUF_SHA256",
+          "require_sha256": true,
           "size_bytes": 0
         },
         {
           "role": 2,
+          "model_format": 0,
           "download_type": 2,
           "path": "system/sensenova-u1/base",
           "source_url_key": "NAS_SENSENOVA_U1_BASE_SOURCE_URL",
           "default_repo": "sensenova/SenseNova-U1-8B-MoT",
-          "default_revision": "main",
+          "revision_key": "NAS_SENSENOVA_U1_BASE_REVISION",
           "allow_patterns": [
             "config.json",
             "tokenizer_config.json",
@@ -35,20 +52,24 @@
             "chat_template.jinja",
             "merges.txt",
             "vocab.json",
-            "model.safetensors.index.json"
+            "model.safetensors.index.json",
+            "*.safetensors"
           ],
           "endpoint_key": "NAS_SENSENOVA_U1_HF_ENDPOINT",
           "sha256_key": "NAS_SENSENOVA_U1_BASE_SHA256",
+          "require_sha256": true,
           "size_bytes": 0
         },
         {
           "role": 3,
+          "model_format": 0,
           "download_type": 3,
           "path": "system/sensenova-u1/runtime-source/SenseNova-U1",
           "source_url_key": "NAS_SENSENOVA_U1_RUNTIME_SOURCE_URL",
           "cn_source_url_key": "NAS_SENSENOVA_U1_RUNTIME_SOURCE_CN_URL",
           "global_source_url_key": "NAS_SENSENOVA_U1_RUNTIME_SOURCE_GLOBAL_URL",
           "sha256_key": "NAS_SENSENOVA_U1_RUNTIME_SOURCE_SHA256",
+          "require_sha256": true,
           "size_bytes": 0
         }
       ]

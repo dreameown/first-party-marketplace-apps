@@ -64,7 +64,9 @@ def put_if(name, value):
 if image.startswith("nas-ai-rocm-base:"):
     put_if("ROCM_RUNTIME_IMAGE", os.environ.get("SENSENOVA_U1_ROCM_RUNTIME_IMAGE", ""))
 elif image.startswith("nas-ai-torch-rocm:"):
-    put_if("TORCH_ROCM_INDEX_URL", os.environ.get("SENSENOVA_U1_TORCH_ROCM_INDEX_URL", ""))
+    put_if("TORCH_WHEEL_URL", os.environ.get("SENSENOVA_U1_TORCH_WHEEL_URL", ""))
+    put_if("TORCHVISION_WHEEL_URL", os.environ.get("SENSENOVA_U1_TORCHVISION_WHEEL_URL", ""))
+    put_if("TRITON_WHEEL_URL", os.environ.get("SENSENOVA_U1_TRITON_WHEEL_URL", ""))
 elif image.startswith("nas-ai-sensenova-u1-runtime:"):
     put_if("GO_BUILD_IMAGE", os.environ.get("SENSENOVA_U1_GO_BUILD_IMAGE", ""))
     put_if("PIP_INDEX_URL", os.environ.get("SENSENOVA_U1_PIP_INDEX_URL", ""))

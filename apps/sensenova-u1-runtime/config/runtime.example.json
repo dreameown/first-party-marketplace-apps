@@ -7,11 +7,12 @@
   "state_db_path": "/state/tasks/tasks.sqlite",
   "log_dir": "/state/logs",
   "output_dir": "/workspace/outputs",
-  "python_bin": "/opt/venv/bin/python",
+  "python_bin": "/usr/local/bin/sensenova-python",
   "sensenova_home": "/runtime/SenseNova-U1",
   "t2i_script": "/runtime/SenseNova-U1/examples/t2i/inference.py",
   "editing_script": "/runtime/SenseNova-U1/examples/editing/inference.py",
   "vqa_script": "/runtime/SenseNova-U1/examples/vqa/inference.py",
+  "model_format": 2,
   "base_model_path": "/models/sensenova-u1/base",
   "gguf_path": "/models/sensenova-u1/gguf/SenseNova-U1-8B-MoT-8step-Q4_K_S.gguf",
   "runtime_source_path": "/runtime/SenseNova-U1",
@@ -23,5 +24,8 @@
   "device": "cuda",
   "dtype": "bfloat16",
   "attn_backend": "sdpa",
-  "vram_mode": "balanced"
+  "vram_mode": "full",
+  "device_policy": 1,
+  "gpu_device": "cuda",
+  "gpu_dtype": "bfloat16"
 }

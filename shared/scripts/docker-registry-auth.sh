@@ -5,6 +5,32 @@ nas_registry_auth_log() {
   echo "[nas-registry-auth] $*" >&2
 }
 
+nas_registry_auth_run_with_timeout() {
+  local timeout_seconds="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 2s "${timeout_seconds}" "$@"
+    return
+  fi
+
+  "$@" &
+  local child_pid="$!"
+  (
+    sleep "${timeout_seconds}"
+    if kill -0 "${child_pid}" 2>/dev/null; then
+      kill -TERM "${child_pid}" 2>/dev/null || true
+      sleep 2
+      kill -KILL "${child_pid}" 2>/dev/null || true
+    fi
+  ) &
+  local watchdog_pid="$!"
+  wait "${child_pid}"
+  local child_status="$?"
+  kill "${watchdog_pid}" 2>/dev/null || true
+  wait "${watchdog_pid}" 2>/dev/null || true
+  return "${child_status}"
+}
+
 nas_registry_auth_credentials() {
   local registry="$1"
   local env_prefix="$2"
@@ -81,7 +107,7 @@ nas_docker_registry_login() {
 
   [[ -n "${registry}" && -n "${probe_image}" && -n "${env_prefix}" ]] || return 0
 
-  if docker manifest inspect "${probe_image}" >/dev/null 2>&1; then
+  if nas_registry_auth_run_with_timeout 8 docker manifest inspect "${probe_image}" >/dev/null 2>&1; then
     return 0
   fi
 
