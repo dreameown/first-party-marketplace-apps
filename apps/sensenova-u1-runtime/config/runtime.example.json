@@ -24,7 +24,7 @@
   "device": "cuda",
   "dtype": "bfloat16",
   "attn_backend": "sdpa",
-  "vram_mode": "full",
+  "vram_mode": "balanced",
   "device_policy": 1,
   "gpu_device": "cuda",
   "gpu_dtype": "bfloat16"

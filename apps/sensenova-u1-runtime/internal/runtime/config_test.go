@@ -35,7 +35,7 @@ func validConfig() Config {
 		Device:             "cpu",
 		DType:              "bfloat16",
 		AttnBackend:        "sdpa",
-		VRAMMode:           "full",
+		VRAMMode:           "balanced",
 		DevicePolicy:       int(DevicePolicyGPUOnly),
 		GPUDevice:          "cuda",
 		GPUDType:           "bfloat16",

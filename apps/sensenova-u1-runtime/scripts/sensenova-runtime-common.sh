@@ -508,7 +508,7 @@ data = {
     "device": os.environ.get("NAS_SENSENOVA_U1_DEVICE", "cuda"),
     "dtype": os.environ.get("NAS_SENSENOVA_U1_DTYPE", "bfloat16"),
     "attn_backend": os.environ.get("NAS_SENSENOVA_U1_ATTN_BACKEND", "sdpa"),
-    "vram_mode": os.environ.get("NAS_SENSENOVA_U1_VRAM_MODE", "full"),
+    "vram_mode": os.environ.get("NAS_SENSENOVA_U1_VRAM_MODE", "balanced"),
     "device_policy": device_policy,
     "gpu_device": os.environ.get("NAS_SENSENOVA_U1_GPU_DEVICE", "cuda"),
     "gpu_dtype": os.environ.get("NAS_SENSENOVA_U1_GPU_DTYPE", "bfloat16"),
