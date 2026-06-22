@@ -314,7 +314,10 @@ function storeBodyFromManifest(manifestPath, appManifest) {
     envVars: appManifest.envVars,
     webPort: appManifest.webPort ? Number(appManifest.webPort) : undefined,
     installMode: Number(appManifest.installMode || 2),
+    lifecyclePolicy: appManifest.lifecyclePolicy === undefined ? undefined : Number(appManifest.lifecyclePolicy),
+    appSurfaceMode: appManifest.appSurfaceMode === undefined ? undefined : Number(appManifest.appSurfaceMode),
     component,
+    agentCapabilityExtensions: appManifest.agentCapabilityExtensions,
     agentCapabilities: Array.isArray(appManifest.agentCapabilities) ? appManifest.agentCapabilities : [],
     bundleComponents: Array.isArray(appManifest.bundleComponents) ? appManifest.bundleComponents : undefined,
     artifacts: Array.isArray(appManifest.artifacts) ? appManifest.artifacts.map((item) => ({ ...item, required: item.required !== false })) : [],
@@ -346,7 +349,8 @@ function formFromStoreBody(body) {
     "id", "name", "displayName", "desktopName", "subtitle", "shortDescription", "banner",
     "screenshots", "tags", "sortOrder", "featured", "publisher", "homepageUrl", "supportUrl",
     "description", "type", "category", "icon", "version", "size", "isOfficial", "dockerImage",
-    "ports", "volumes", "envVars", "webPort", "installMode", "component", "artifacts",
+    "ports", "volumes", "envVars", "webPort", "installMode", "lifecyclePolicy", "appSurfaceMode",
+    "component", "artifacts", "agentCapabilityExtensions",
     "agentCapabilities", "bundleComponents", "modelProvider", "modelId", "apiEndpoint",
     "parameterSize", "enabled", "channel", "supportedPlatforms", "minClientVersion", "maxClientVersion",
   ]) {
@@ -458,13 +462,16 @@ async function main() {
   const sourceManifest = readJson(sourceManifestPath);
   const version = String(sourceManifest.version || "").trim();
   if (!version) fail("manifest.version is required");
+  const isBuiltinCapability = String(sourceManifest.type || "").trim() === "builtin_capability";
 
   const packageName = packageNameFor(args.app, version);
   const computedPublicUrl = args.publicUrl || publicUrlFromProfile(profile, args.app, version, packageName);
-  if (!computedPublicUrl) fail("--public-url or profile.publicBaseUrl is required");
-  validateUrl(computedPublicUrl, "public URL");
+  if (!isBuiltinCapability) {
+    if (!computedPublicUrl) fail("--public-url or profile.publicBaseUrl is required");
+    validateUrl(computedPublicUrl, "public URL");
+  }
 
-  if (args.build) {
+  if (args.build && !isBuiltinCapability) {
     const buildArgs = [args.app, "--installer-package-url", computedPublicUrl];
     if (args.includeImageArchives) buildArgs.push("--include-image-archives");
     if (args.dryRun) {
@@ -475,14 +482,18 @@ async function main() {
   }
 
   const packagePath = args.packagePath || path.join(appRoot, "dist", packageName);
-  const manifestPath = args.manifestPath || path.join(appRoot, "dist", "app-store.packaged.json");
-  if (!fs.existsSync(packagePath)) fail(`missing package: ${packagePath}`);
+  const manifestPath = args.manifestPath || (
+    isBuiltinCapability
+      ? sourceManifestPath
+      : path.join(appRoot, "dist", "app-store.packaged.json")
+  );
+  if (!isBuiltinCapability && !fs.existsSync(packagePath)) fail(`missing package: ${packagePath}`);
   if (!fs.existsSync(manifestPath)) fail(`missing packaged manifest: ${manifestPath}`);
 
-  const sha256 = fileSha256(packagePath);
+  const sha256 = isBuiltinCapability ? "" : fileSha256(packagePath);
   const packagedManifest = readJson(manifestPath);
-  updateInstallerFields(packagedManifest, computedPublicUrl, sha256);
-  if (!args.dryRun) {
+  if (!isBuiltinCapability) updateInstallerFields(packagedManifest, computedPublicUrl, sha256);
+  if (!args.dryRun && !isBuiltinCapability) {
     sidecarSha(packagePath, sha256);
     writeJson(manifestPath, packagedManifest);
   }
@@ -496,14 +507,14 @@ async function main() {
     app: args.app,
     appId: storeBody.id,
     version: storeBody.version,
-    packagePath,
-    publicUrl: computedPublicUrl,
+    packagePath: isBuiltinCapability ? null : packagePath,
+    publicUrl: isBuiltinCapability ? null : computedPublicUrl,
     sha256,
     artifacts: storeBody.artifacts.map((artifact) => artifact.id),
     dryRun: args.dryRun,
   }, null, 2));
 
-  if (shouldUpload) uploadPackage(profile, packagePath, computedPublicUrl, args.dryRun);
+  if (shouldUpload && !isBuiltinCapability) uploadPackage(profile, packagePath, computedPublicUrl, args.dryRun);
   if (shouldPublish) {
     if (args.dryRun) {
       console.log(JSON.stringify({ action: "publish", appId: storeBody.id, version: storeBody.version }, null, 2));

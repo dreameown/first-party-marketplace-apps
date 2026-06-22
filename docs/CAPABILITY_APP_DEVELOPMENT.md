@@ -1071,3 +1071,13 @@ enum ToolPermission {
 ```
 
 > 注：旧文档中的 `file_read`/`file_write` 等使用下划线格式，已在代码中统一为蛇形命名。
+
+### A.5 系统内置能力应用
+
+`builtin_capability` 用于把 NexusGen 进程内已经实现、已经通过当前用户权限和统一网关执行的能力发布到应用市场。它不是运行时应用：
+
+- 不声明 Docker 镜像、安装脚本、端口或私有工作区。
+- 安装后只写入 `store_installed` 状态和 `agentCapabilities` 元数据。
+- `agentCapabilities.tool.toolName` 可以引用已有内置工具；执行时仍使用 builtin provider。
+- 适合文件操作这类必须绑定真实登录用户、ACL 和 file-gateway 的系统能力。
+- 第三方或外部运行时应用不得使用 `builtin_capability`，也不得复用内置工具名。

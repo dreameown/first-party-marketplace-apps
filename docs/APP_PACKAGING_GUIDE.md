@@ -349,7 +349,7 @@ sha256sum apps/hermes-agent-runtime/dist/hermes-agent-runtime_20260609.2.tar.gz
 |------|------|------|------|
 | `id` | string | 是 | 全局唯一应用 ID |
 | `version` | string | 是 | 应用版本号（格式：`YYYYMMDD.N`） |
-| `type` | enum | 是 | `docker` 或 `script` |
+| `type` | enum | 是 | `docker`、`ai_model` 或 `builtin_capability`。`builtin_capability` 只用于发布 NexusGen 进程内已经实现的系统能力，不允许携带 Docker 镜像、安装脚本或私有运行时。 |
 | `category` | string | 是 | 应用分类（`ai`、`download`、`media` 等） |
 | `component.installerRoot` | path | 是 | 安装器根目录 |
 | `component.appRoot` | path | 是 | 应用运行根目录 |

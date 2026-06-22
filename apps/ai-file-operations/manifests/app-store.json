@@ -1,0 +1,518 @@
+{
+  "schema_version": 1,
+  "id": "ai.file-operations",
+  "name": "AI File Operations",
+  "displayName": "AI 文件操作",
+  "desktopName": "AI 文件操作",
+  "subtitle": "让 AI 助手安全操作当前用户自己的 NAS 文件",
+  "shortDescription": "发布搜索、读取、复制、移动、重命名、删除和文件夹管理等内置文件能力。",
+  "description": "AI File Operations 是系统内置能力应用。它不安装容器，不直接访问磁盘；所有文件操作都由 NexusGen 内置工具执行，并继续走当前登录用户身份、文件权限和 file-gateway 统一读写链路。",
+  "type": "builtin_capability",
+  "category": "ai",
+  "icon": "folder-cog",
+  "version": "202606.22",
+  "size": "system capability",
+  "isOfficial": true,
+  "publisher": "NexusGen System",
+  "lifecyclePolicy": 2,
+  "installMode": 1,
+  "sortOrder": 10,
+  "appSurfaceMode": 2,
+  "tags": [
+    "ai",
+    "file",
+    "filesystem",
+    "assistant"
+  ],
+  "agentCapabilityExtensions": {
+    "schemaVersion": 1,
+    "mode": 1,
+    "skillInjection": false,
+    "domains": [
+      "file",
+      "library",
+      "media"
+    ],
+    "capabilityIds": [
+      "file-search",
+      "file-aggregate",
+      "file-read",
+      "file-read-chunk",
+      "file-summarize-chunk",
+      "file-reduce-summaries",
+      "file-select-result-items",
+      "image-read",
+      "file-delete",
+      "file-rename",
+      "folder-create",
+      "folder-delete",
+      "folder-rename",
+      "file-move",
+      "file-copy",
+      "file-draft-create",
+      "html-draft-create"
+    ]
+  },
+  "agentCapabilities": [
+    {
+      "id": "file-search",
+      "name": "Search user files",
+      "description": "Search files and media visible to the current NexusGen user.",
+      "category": "file",
+      "domain": "library",
+      "capabilityIntent": "file.search",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "search", "library"],
+      "catalog": { "operationKind": 1, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "searchLibrary",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/search-library" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string" },
+            "coreQuery": { "type": "string" },
+            "resourceTypes": { "type": "array", "items": { "type": "string" } },
+            "fileTypes": { "type": "array", "items": { "type": "string" } },
+            "limit": { "type": "integer" }
+          }
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read", "media_read"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-aggregate",
+      "name": "Aggregate user library",
+      "description": "Aggregate counts and distributions over files visible to the current NexusGen user.",
+      "category": "file",
+      "domain": "library",
+      "capabilityIntent": "file.aggregate",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "aggregate", "statistics"],
+      "catalog": { "operationKind": 1, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "aggregateLibrary",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/aggregate-library" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read", "media_read"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-read",
+      "name": "Read user file",
+      "description": "Read a compact preview or extracted text for one non-image file owned or visible to the current user.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.read",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "read"],
+      "catalog": { "operationKind": 2, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "readLocalFile",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/read-file" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fileId": { "type": "string" },
+            "selectedEntityId": { "type": "string" }
+          },
+          "required": ["fileId"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-read-chunk",
+      "name": "Read user file chunk",
+      "description": "Read one indexed text chunk from a user-visible file.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.read_chunk",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "read", "chunk"],
+      "catalog": { "operationKind": 2, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "readLocalFileChunk",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/read-file-chunk" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "contentHandle": { "type": "string" },
+            "chunkIndex": { "type": "number" },
+            "chunkSizeChars": { "type": "number" }
+          },
+          "required": ["contentHandle", "chunkIndex"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-summarize-chunk",
+      "name": "Summarize user file chunk",
+      "description": "Summarize one indexed text chunk from a user-visible file.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.summarize_chunk",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "summary", "chunk"],
+      "catalog": { "operationKind": 2, "costClass": 2, "latencyClass": 2, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "summarizeLocalFileChunk",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/summarize-file-chunk" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "contentHandle": { "type": "string" },
+            "chunkIndex": { "type": "number" },
+            "chunkSizeChars": { "type": "number" },
+            "targetChars": { "type": "number" }
+          },
+          "required": ["contentHandle", "chunkIndex"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read"],
+        "timeoutMs": 60000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-reduce-summaries",
+      "name": "Reduce user file summaries",
+      "description": "Merge chunk summaries for a user-visible file into one summary.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.reduce_summaries",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "summary", "reduce"],
+      "catalog": { "operationKind": 2, "costClass": 2, "latencyClass": 3, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "reduceLocalFileSummaries",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/reduce-file-summaries" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read"],
+        "timeoutMs": 120000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-select-result-items",
+      "name": "Select previous file results",
+      "description": "Select a smaller structured subset from previous file or library tool results.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.select_results",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "select", "previous-result"],
+      "catalog": { "operationKind": 2, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "selectToolResultItems",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/select-result-items" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "image-read",
+      "name": "Read user image",
+      "description": "Read metadata and preview paths for one image visible to the current user.",
+      "category": "file",
+      "domain": "media",
+      "capabilityIntent": "image.read",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["image", "photo", "read"],
+      "catalog": { "operationKind": 2, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 1 },
+      "tool": {
+        "toolName": "readLocalImage",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/read-image" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read", "media_read"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-delete",
+      "name": "Delete user file",
+      "description": "Delete one file visible to the current user after confirmation.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.delete",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "delete"],
+      "catalog": { "operationKind": 5, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 4 },
+      "tool": {
+        "toolName": "deleteLocalFile",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/delete-file" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_delete"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": true,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-rename",
+      "name": "Rename user file",
+      "description": "Rename one file visible to the current user.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.rename",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "rename"],
+      "catalog": { "operationKind": 4, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 3 },
+      "tool": {
+        "toolName": "renameLocalFile",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/rename-file" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object", "properties": { "newName": { "type": "string" } }, "required": ["newName"] },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write", "file_delete"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "folder-create",
+      "name": "Create user folder",
+      "description": "Create a folder in the current user's writable file space.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "folder.create",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["folder", "create"],
+      "catalog": { "operationKind": 3, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 3 },
+      "tool": {
+        "toolName": "createLocalFolder",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/create-folder" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "folderName": { "type": "string" },
+            "parentId": { "type": "string" }
+          },
+          "required": ["folderName"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "folder-delete",
+      "name": "Delete user folder",
+      "description": "Delete one folder visible to the current user after confirmation.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "folder.delete",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["folder", "delete"],
+      "catalog": { "operationKind": 5, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 4 },
+      "tool": {
+        "toolName": "deleteLocalFolder",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/delete-folder" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_delete"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": true,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "folder-rename",
+      "name": "Rename user folder",
+      "description": "Rename one folder visible to the current user.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "folder.rename",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["folder", "rename"],
+      "catalog": { "operationKind": 4, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 3 },
+      "tool": {
+        "toolName": "renameLocalFolder",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/rename-folder" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object", "properties": { "newName": { "type": "string" } }, "required": ["newName"] },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write", "file_delete"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-move",
+      "name": "Move user file",
+      "description": "Move one file visible to the current user into a writable target folder.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.move",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "move"],
+      "catalog": { "operationKind": 6, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 3 },
+      "tool": {
+        "toolName": "moveLocalFile",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/move-file" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fileId": { "type": "string" },
+            "targetName": { "type": "string" },
+            "selectedEntityId": { "type": "string" },
+            "targetParentId": { "type": "string" },
+            "newName": { "type": "string" }
+          },
+          "required": ["targetParentId"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write", "file_delete"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-copy",
+      "name": "Copy user file",
+      "description": "Copy one file or folder visible to the current user into a writable target folder.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.copy",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "copy", "folder"],
+      "catalog": { "operationKind": 3, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 3 },
+      "tool": {
+        "toolName": "copyLocalFile",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/copy-file" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fileId": { "type": "string" },
+            "targetName": { "type": "string" },
+            "selectedEntityId": { "type": "string" },
+            "targetParentId": { "type": "string" },
+            "newName": { "type": "string" }
+          },
+          "required": ["targetParentId"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_read", "file_write"],
+        "timeoutMs": 120000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "file-draft-create",
+      "name": "Create text file draft",
+      "description": "Create a previewable text file draft for the current user to save explicitly.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.draft_create",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "draft", "create"],
+      "catalog": { "operationKind": 3, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 2 },
+      "tool": {
+        "toolName": "writeLocalFile",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/write-file-draft" },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filename": { "type": "string" },
+            "documentType": { "type": "string" },
+            "content": { "type": "string" },
+            "parentId": { "type": "string" }
+          },
+          "required": ["filename", "content"]
+        },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write"],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "html-draft-create",
+      "name": "Create HTML draft",
+      "description": "Create a previewable HTML draft for the current user to save explicitly.",
+      "category": "file",
+      "domain": "file",
+      "capabilityIntent": "file.html_draft_create",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": ["file", "html", "draft"],
+      "catalog": { "operationKind": 7, "costClass": 1, "latencyClass": 1, "sideEffectLevel": 2 },
+      "tool": {
+        "toolName": "generateHtml",
+        "endpoint": { "type": "http", "path": "/builtin/file-operations/generate-html-draft" },
+        "socketTransport": "http",
+        "inputSchema": { "type": "object" },
+        "resultSchema": { "type": "object" },
+        "requiredPermissions": ["file_write"],
+        "timeoutMs": 60000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    }
+  ]
+}

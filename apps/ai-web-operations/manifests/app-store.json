@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "id": "ai.web-operations",
+  "name": "AI Web Operations",
+  "displayName": "AI 网页操作",
+  "desktopName": "AI 网页操作",
+  "subtitle": "让 AI 助手安全读取公开网页并使用已配置的网页搜索",
+  "shortDescription": "发布网页搜索、网页读取和网页链接提取等内置网络能力。",
+  "description": "AI Web Operations 是系统内置能力应用。它不安装容器，不内置任何公网搜索引擎地址；网页搜索使用系统显式配置的 provider，网页读取会阻止 localhost、内网和非 HTTP(S) 地址，所有调用都需要 network_request 权限。",
+  "type": "builtin_capability",
+  "category": "ai",
+  "icon": "globe",
+  "version": "202606.22",
+  "size": "system capability",
+  "isOfficial": true,
+  "publisher": "NexusGen System",
+  "lifecyclePolicy": 2,
+  "installMode": 1,
+  "sortOrder": 11,
+  "appSurfaceMode": 2,
+  "tags": [
+    "ai",
+    "web",
+    "search",
+    "browser"
+  ],
+  "agentCapabilityExtensions": {
+    "schemaVersion": 1,
+    "mode": 1,
+    "skillInjection": false,
+    "domains": [
+      "web"
+    ],
+    "capabilityIds": [
+      "web-search",
+      "web-read-page",
+      "web-extract-links"
+    ]
+  },
+  "agentCapabilities": [
+    {
+      "id": "web-search",
+      "name": "Search web",
+      "description": "Search public web information through the configured system web search provider.",
+      "category": "web",
+      "domain": "web",
+      "capabilityIntent": "web.search",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": [
+        "web",
+        "search",
+        "internet"
+      ],
+      "catalog": {
+        "operationKind": 1,
+        "costClass": 1,
+        "latencyClass": 2,
+        "sideEffectLevel": 5
+      },
+      "tool": {
+        "toolName": "webSearch",
+        "endpoint": {
+          "type": "http",
+          "path": "/builtin/web-operations/search"
+        },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "number"
+            },
+            "language": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        },
+        "resultSchema": {
+          "type": "object"
+        },
+        "requiredPermissions": [
+          "network_request"
+        ],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "web-read-page",
+      "name": "Read web page",
+      "description": "Read a public HTTP or HTTPS page and extract title and body text.",
+      "category": "web",
+      "domain": "web",
+      "capabilityIntent": "web.read_page",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": [
+        "web",
+        "read",
+        "page"
+      ],
+      "catalog": {
+        "operationKind": 2,
+        "costClass": 1,
+        "latencyClass": 2,
+        "sideEffectLevel": 5
+      },
+      "tool": {
+        "toolName": "webReadPage",
+        "endpoint": {
+          "type": "http",
+          "path": "/builtin/web-operations/read-page"
+        },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "maxChars": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "url"
+          ]
+        },
+        "resultSchema": {
+          "type": "object"
+        },
+        "requiredPermissions": [
+          "network_request"
+        ],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    },
+    {
+      "id": "web-extract-links",
+      "name": "Extract web links",
+      "description": "Read a public page and extract links for follow-up inspection.",
+      "category": "web",
+      "domain": "web",
+      "capabilityIntent": "web.extract_links",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": [
+        "web",
+        "links",
+        "extract"
+      ],
+      "catalog": {
+        "operationKind": 2,
+        "costClass": 1,
+        "latencyClass": 2,
+        "sideEffectLevel": 5
+      },
+      "tool": {
+        "toolName": "webExtractLinks",
+        "endpoint": {
+          "type": "http",
+          "path": "/builtin/web-operations/extract-links"
+        },
+        "socketTransport": "http",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "url"
+          ]
+        },
+        "resultSchema": {
+          "type": "object"
+        },
+        "requiredPermissions": [
+          "network_request"
+        ],
+        "timeoutMs": 30000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      }
+    }
+  ]
+}

@@ -17,6 +17,8 @@ task workspaces. See
 
 | Directory | Purpose |
 |-----------|---------|
+| `apps/ai-file-operations/` | Built-in AI file operation capability declaration |
+| `apps/ai-web-operations/` | Built-in AI web search and page operation capability declaration |
 | `apps/hermes-agent-runtime/` | Hermes agent runtime engine package |
 | `apps/sensenova-u1-runtime/` | SenseNova-U1 local image generation runtime package |
 | `apps/jackett-runtime/` | Jackett BT search capability package |
@@ -75,6 +77,24 @@ Jackett is a **standalone download capability package** (`net.jackett`):
 - Transmission and aria2 remain in `download-gateway`
 - Runtime config, compose layout, and adapter settings are JSON files only
 - App delivery is declared through `artifacts`: installer package, registry image, and per-platform Docker image archives
+
+### AI File Operations
+
+AI File Operations is a **builtin capability declaration** (`ai.file-operations`):
+
+- No Docker runtime, installer package, or private workspace
+- Publishes built-in NexusGen file tools through App Store governance
+- Actual execution remains in-process and uses the current user, ACL checks, and file-gateway
+- Third-party apps must not use `builtin_capability` or reuse built-in tool names
+
+### AI Web Operations
+
+AI Web Operations is a **builtin capability declaration** (`ai.web-operations`):
+
+- No Docker runtime, browser daemon, installer package, or hidden search endpoint
+- Publishes built-in web tools through App Store governance
+- `webSearch` requires an explicitly configured search provider
+- User-supplied page URLs are restricted to public HTTP/HTTPS addresses
 
 ### SenseNova-U1 Runtime
 
