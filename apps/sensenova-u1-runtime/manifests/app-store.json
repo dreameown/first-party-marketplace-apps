@@ -10,7 +10,7 @@
   "type": "docker",
   "category": "ai",
   "icon": "sparkles",
-  "version": "202606.31",
+  "version": "202606.32",
   "size": "ROCm/Torch layered runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
@@ -27,9 +27,9 @@
     "continueScript": "scripts/continue-install.sh",
     "updateScript": "scripts/update-app.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.31.tar.gz",
+    "installerPackageUrl": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.32.tar.gz",
     "installerPackageSha256": "d94beab789e446d85c17b4d3b0c797e81b11bec0cc297b0815051b0eb5b92207",
-    "installerPackageVersion": "202606.31",
+    "installerPackageVersion": "202606.32",
     "installerPackageArchiveType": 1,
     "sourceProfiles": {
       "cn": {
@@ -58,11 +58,11 @@
       "type": "installer_package",
       "componentId": "ai.sensenova-u1",
       "platform": "linux",
-      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.31.tar.gz",
+      "url": "https://installer.nexusgen.net/sensenova-u1-runtime/202606/sensenova-u1-runtime_202606.32.tar.gz",
       "sha256": "d94beab789e446d85c17b4d3b0c797e81b11bec0cc297b0815051b0eb5b92207",
       "required": true,
       "metadata": {
-        "version": "202606.31",
+        "version": "202606.32",
         "archiveType": 1
       }
     },
@@ -84,7 +84,7 @@
       "id": "runtime-image",
       "type": "docker_image_registry",
       "componentId": "ai.sensenova-u1",
-      "dockerImage": "nas-ai-sensenova-u1-runtime:202606.31",
+      "dockerImage": "nas-ai-sensenova-u1-runtime:202606.32",
       "required": true
     }
   ],

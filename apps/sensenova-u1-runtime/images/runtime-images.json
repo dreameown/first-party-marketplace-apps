@@ -34,13 +34,13 @@
     },
     {
       "id": "nas-ai-sensenova-u1-runtime",
-      "tag": "202606.31",
-      "image": "nas-ai-sensenova-u1-runtime:202606.31",
-      "tar": "nas-ai-sensenova-u1-runtime_202606.31.tar",
+      "tag": "202606.32",
+      "image": "nas-ai-sensenova-u1-runtime:202606.32",
+      "tar": "nas-ai-sensenova-u1-runtime_202606.32.tar",
       "dockerfile": "Dockerfile.rocm",
       "build_args": {
         "GOPROXY": "https://goproxy.cn,direct",
-        "RUNTIME_IMAGE_VERSION": "202606.31",
+        "RUNTIME_IMAGE_VERSION": "202606.32",
         "NAS_AI_TORCH_ROCM_IMAGE": "nas-ai-torch-rocm:torch2.9.1-rocm7.2.1-python3.12.13"
       }
     }

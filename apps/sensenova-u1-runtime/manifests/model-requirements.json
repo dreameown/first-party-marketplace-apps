@@ -1,7 +1,7 @@
 {
   "component_id": "ai.sensenova-u1",
   "version": 1,
-  "runtime_image": "nas-ai-sensenova-u1-runtime:202606.31",
+  "runtime_image": "nas-ai-sensenova-u1-runtime:202606.32",
   "status_type": "int",
   "default_model_format": 2,
   "model_formats": [
