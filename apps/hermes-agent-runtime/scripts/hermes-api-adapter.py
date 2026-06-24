@@ -53,7 +53,6 @@ LOCAL_ARTIFACT_RUNTIME_MAX_DEPTH = 6
 LOCAL_ARTIFACT_MAX_FILES = 12
 LOCAL_ARTIFACT_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 ACP_RECENT_STDERR_LIMIT = 120
-ACP_HTML_RETRY_MAX_CHARS = 3_000
 PROMPT_SCOPE_SEED_CONTEXT = 1
 PROMPT_SCOPE_CURRENT_TURN = 2
 RUNTIME_JOB_WORKER_POLL_SECONDS = 1
@@ -216,6 +215,10 @@ class RuntimeDataMountError(RuntimeError):
     pass
 
 
+class RuntimeBridgeAuthError(RuntimeError):
+    pass
+
+
 class RuntimeDrainScope:
     NONE = 0
     OWNER = 1
@@ -266,6 +269,7 @@ class ChatRunErrorKind:
     BAD_REQUEST = 2
     UPSTREAM = 3
     CANCELLED = 4
+    AUTH = 5
 
 
 session_lock = threading.Lock()
@@ -1263,6 +1267,17 @@ def create_bridge_context(headers: Any, ttl_seconds: int = BRIDGE_CONTEXT_TTL_SE
         headers.get("X-Ng-User-Scopes", "")
         or comma_header_from_claim(token_claims.get("scopes"))
     )
+    gateway_secret = str(os.environ.get("GATEWAY_DEVICE_PROXY_SHARED_SECRET", "") or "")
+    if not user_authorization and not (gateway_secret and user_id and device_id):
+        log_adapter(
+            "bridge_context_identity_missing",
+            request_id=request_id,
+            has_raw_user_authorization=bool(raw_user_authorization),
+            has_user_id=bool(user_id),
+            has_device_id=bool(device_id),
+            has_gateway_secret=bool(gateway_secret),
+        )
+        raise RuntimeBridgeAuthError("Hermes MCP bridge identity is unavailable for this request.")
     with bridge_context_lock:
         bridge_contexts[request_id] = {
             "cookie": cookie,
@@ -1281,6 +1296,7 @@ def create_bridge_context(headers: Any, ttl_seconds: int = BRIDGE_CONTEXT_TTL_SE
         has_user_authorization=bool(user_authorization),
         has_user_id=bool(user_id),
         has_gateway_identity=bool(user_id and device_id),
+        has_gateway_secret=bool(gateway_secret),
         user_role=user_role,
         capability_count=len([item for item in user_capabilities.split(",") if item.strip()]),
         scope_count=len([item for item in user_scopes.split(",") if item.strip()]),
@@ -1427,6 +1443,26 @@ def add_bridge_auth_headers(request: Request, context: dict[str, Any], method: s
         request.add_header("Cookie", cookie)
     if authorization:
         request.add_header("Authorization", authorization)
+    return False
+
+
+def mcp_response_has_auth_error(body: str) -> bool:
+    try:
+        payload = json.loads(body or "{}")
+    except Exception:
+        return False
+    values: list[Any] = payload if isinstance(payload, list) else [payload]
+    for item in values:
+        if not isinstance(item, dict):
+            continue
+        error = item.get("error")
+        if not isinstance(error, dict):
+            error = item
+        code = str(error.get("code") or "")
+        message = str(error.get("message") or "")
+        text = f"{code}\n{message}"
+        if "AUTH_TOKEN_MISSING" in text or "AUTH_TOKEN_INVALID" in text or "PERMISSION_DENIED" in text:
+            return True
     return False
 
 
@@ -1841,53 +1877,6 @@ def remove_imported_local_paths(answer: str, paths: list[Path]) -> str:
     return cleaned.strip()
 
 
-def prompt_requests_html_deliverable(prompt: str) -> bool:
-    text = str(prompt or "").lower()
-    markers = (
-        "html",
-        ".html",
-        " h5",
-        "webpage",
-        "landing page",
-        "网页",
-        "页面",
-        "单页",
-        "h5",
-    )
-    return any(marker in text for marker in markers)
-
-
-def acp_html_write_failed(stderr_text: str, answer: str) -> bool:
-    text = f"{stderr_text}\n{answer}".lower()
-    failure_markers = (
-        "unrepairable tool_call arguments",
-        "response truncated",
-        "finish_reason='length'",
-        'finish_reason="length"',
-        "worker task timeout",
-        "tool_call arguments",
-    )
-    return any(marker in text for marker in failure_markers)
-
-
-def compact_html_retry_prompt(original_prompt: str) -> str:
-    trimmed = str(original_prompt or "").strip()
-    if len(trimmed) > ACP_HTML_RETRY_MAX_CHARS:
-        trimmed = trimmed[-ACP_HTML_RETRY_MAX_CHARS:]
-    return (
-        "The previous HTML file write failed because the write_file tool call content was too large or truncated. "
-        "Retry the same user request as a compact complete HTML artifact. "
-        "Create exactly one .html file inside /workspace. "
-        "Keep the entire HTML content under 12000 characters. "
-        "Do not embed base64 assets, large inline libraries, Google resources, or long placeholder text. "
-        "If the page still needs substantial markup, write it through code or chunked file writes instead of one large write_file content argument. "
-        "Use concise CSS and JavaScript only when necessary. "
-        "After the file is written, reply briefly that the draft is ready; do not paste the HTML source.\n\n"
-        "Original request context:\n"
-        f"{trimmed}"
-    )
-
-
 def remember_tool_result(request_id: str, capability_id: str, data: dict[str, Any]) -> None:
     result = compact_nexusgen_tool_result(capability_result_payload(data))
     if not isinstance(result, dict):
@@ -2186,6 +2175,8 @@ def proxy_mcp_payload(request_id: str, payload: Any) -> Any:
             status=exc.code,
             body_preview=response_body[:240],
         )
+        if exc.code in {401, 403} or mcp_response_has_auth_error(response_body):
+            raise RuntimeBridgeAuthError("NexusGen MCP authorization failed for this Hermes turn.") from exc
         raise RuntimeError(f"NexusGen MCP request failed: HTTP {exc.code} {response_body}") from exc
     except Exception as exc:
         log_adapter("mcp_proxy_upstream_error", request_id=request_id, error_type=type(exc).__name__)
@@ -2551,6 +2542,24 @@ def stop_acp_process_for_context(owner_id: str, session_id: str) -> None:
         process.stop()
 
 
+def acp_error_requires_session_reset(exc: BaseException, process: AcpProcess | None = None) -> bool:
+    if isinstance(exc, (TimeoutError, RuntimeBridgeAuthError)):
+        return True
+    text = str(exc)
+    if "AUTH_TOKEN_MISSING" in text or "AUTH_TOKEN_INVALID" in text or "PERMISSION_DENIED" in text:
+        return True
+    if process is not None:
+        if process.mcp_failed:
+            return True
+        stderr_text = process.recent_stderr_text()
+        if (
+            "MCP server 'nexusgen' failed" in stderr_text
+            or "MCP server 'nexusgen' is not connected" in stderr_text
+        ):
+            return True
+    return False
+
+
 def clear_acp_session_mapping(owner_id: str, session_id: str) -> None:
     normalized_owner = normalize_owner_id(owner_id)
     normalized_session = normalize_session_id(session_id)
@@ -2612,9 +2621,20 @@ def run_hermes_acp(
         if reset:
             stop_acp_process_for_context(owner_id, session_id)
         acp_process = acp_process_for_context(owner_id, session_id)
-        acp_session_id = acp_process.ensure_session(owner_id, session_id, request_id, reset)
-        answer = acp_process.prompt(acp_session_id, prompt)
-        stderr_text = acp_process.recent_stderr_text()
+        try:
+            acp_session_id = acp_process.ensure_session(owner_id, session_id, request_id, reset)
+            answer = acp_process.prompt(acp_session_id, prompt)
+        except Exception as exc:
+            if acp_error_requires_session_reset(exc, acp_process):
+                log_adapter(
+                    "hermes_acp_context_reset",
+                    request_id=request_id,
+                    owner_id=owner_id,
+                    session_id=bool(session_id),
+                    error_type=type(exc).__name__,
+                )
+                reset_acp_session_context(owner_id, session_id)
+            raise
         answer_status = classify_hermes_answer(answer)
         if answer_status == HermesAnswerStatus.UPSTREAM_BUSY:
             raise RuntimeBusyError("Hermes runtime is waiting on busy AI capacity.")
@@ -2624,29 +2644,6 @@ def run_hermes_acp(
             started_at - LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS,
             answer,
         )
-        if (
-            not imported_paths
-            and prompt_requests_html_deliverable(prompt)
-            and acp_html_write_failed(stderr_text, answer)
-        ):
-            log_adapter("hermes_acp_html_compact_retry", request_id=request_id)
-            reset_acp_session_context(owner_id, session_id)
-            retry_started_at = time.time()
-            retry_process = acp_process_for_context(owner_id, session_id)
-            retry_acp_session_id = retry_process.ensure_session(owner_id, session_id, request_id, True)
-            retry_answer = retry_process.prompt(retry_acp_session_id, compact_html_retry_prompt(prompt))
-            retry_answer_status = classify_hermes_answer(retry_answer)
-            if retry_answer_status == HermesAnswerStatus.UPSTREAM_BUSY:
-                raise RuntimeBusyError("Hermes runtime is waiting on busy AI capacity.")
-            retry_imported_paths = import_local_artifacts(
-                request_id,
-                persistent_acp_home(owner_id, session_id),
-                retry_started_at - LOCAL_ARTIFACT_SCAN_MTIME_SKEW_SECONDS,
-                retry_answer,
-            )
-            if retry_imported_paths:
-                answer = retry_answer
-                imported_paths = retry_imported_paths
         log_adapter(
             "hermes_acp_completed",
             request_id=request_id,
@@ -2915,6 +2912,15 @@ def execute_chat_run(run_id: str, execution: dict[str, Any]) -> None:
             "error": str(exc),
         })
         log_adapter("chat_run_data_mount_unavailable", run_id=run_id, request_id=request_id)
+    except RuntimeBridgeAuthError as exc:
+        if chat_run_is_cancelled(run_id):
+            return
+        update_chat_run(run_id, {
+            "status": ChatRunStatus.FAILED,
+            "errorKind": ChatRunErrorKind.AUTH,
+            "error": str(exc),
+        })
+        log_adapter("chat_run_bridge_auth_failed", run_id=run_id, request_id=request_id)
     except Exception as exc:
         if chat_run_is_cancelled(run_id):
             return
@@ -3074,6 +3080,12 @@ class HermesApiHandler(BaseHTTPRequestHandler):
                 response_payload(AdapterStatus.UPSTREAM_ERROR, str(exc)),
             )
             return
+        except RuntimeBridgeAuthError as exc:
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                response_payload(AdapterStatus.UNAUTHORIZED, str(exc)),
+            )
+            return
         except Exception as exc:
             self.write_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -3100,6 +3112,12 @@ class HermesApiHandler(BaseHTTPRequestHandler):
             self.write_json(
                 HTTPStatus.BAD_REQUEST,
                 response_payload(AdapterStatus.BAD_REQUEST, str(exc)),
+            )
+            return
+        except RuntimeBridgeAuthError as exc:
+            self.write_json(
+                HTTPStatus.UNAUTHORIZED,
+                response_payload(AdapterStatus.UNAUTHORIZED, str(exc)),
             )
             return
         except Exception as exc:

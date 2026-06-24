@@ -22,6 +22,7 @@ task workspaces. See
 | `apps/hermes-agent-runtime/` | Hermes agent runtime engine package |
 | `apps/sensenova-u1-runtime/` | SenseNova-U1 local image generation runtime package |
 | `apps/jackett-runtime/` | Jackett BT search capability package |
+| `apps/whisperx-subtitle-runtime/` | WhisperX precise subtitle extraction capability package |
 | `docs/` | Complete documentation for app developers |
 | `scripts/` | Build scripts |
 
@@ -105,6 +106,15 @@ SenseNova-U1 is a **local image generation capability package**:
 - Center App Store consumes app manifest through generic store-app seed script
 - Must not keep one-off SenseNova seed scripts
 
+### WhisperX Subtitle Runtime
+
+WhisperX Subtitle Runtime is a **local subtitle extraction capability package**:
+
+- Accepts authorized HTTP/HTTPS source video URLs instead of broad host file mounts
+- Runs ffmpeg audio extraction, faster-whisper transcription, WhisperX alignment, and subtitle resegmentation inside app-owned workspace/state volumes
+- Emits SRT, VTT, and JSON artifacts for later import through controlled file-gateway write paths
+- Keeps model cache, workspace, and task SQLite under app-owned Docker volumes, not the NAS user data disk
+
 ## Artifact Delivery Model
 
 First-party apps declare installable payloads through `artifacts` in `manifests/app-store.json`.
@@ -162,7 +172,7 @@ See [APP_PACKAGING_GUIDE.md](docs/APP_PACKAGING_GUIDE.md#二打包模式) for de
 
 ```bash
 # Build all first-party apps
-for app in hermes-agent-runtime jackett-runtime sensenova-u1-runtime; do
+for app in hermes-agent-runtime jackett-runtime sensenova-u1-runtime whisperx-subtitle-runtime; do
   ./scripts/build-app.sh "$app"
 done
 

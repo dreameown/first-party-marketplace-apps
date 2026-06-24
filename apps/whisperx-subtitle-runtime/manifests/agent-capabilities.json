@@ -1,0 +1,183 @@
+{
+  "agentCapabilities": [
+    {
+      "id": "whisperx-subtitle-extract",
+      "name": "Extract precise subtitles",
+      "description": "Extract subtitles from an authorized video URL using faster-whisper transcription, WhisperX timestamp alignment, and the system Jellyfin ffmpeg binary.",
+      "category": "media",
+      "domain": "media",
+      "capabilityIntent": "subtitle.extract",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": [
+        "subtitle",
+        "stt",
+        "video",
+        "whisperx",
+        "alignment"
+      ],
+      "catalog": {
+        "operationKind": 7,
+        "costClass": 3,
+        "latencyClass": 3,
+        "sideEffectLevel": 2,
+        "outputFileTypes": [
+          "text/srt",
+          "text/vtt",
+          "application/json"
+        ],
+        "tags": [
+          "subtitle",
+          "字幕",
+          "转写",
+          "时间轴",
+          "video"
+        ],
+        "examples": [
+          "给这个视频生成精准字幕",
+          "把这部电影脱出 srt 字幕",
+          "提取视频字幕并校准时间轴"
+        ],
+        "negativeExamples": [
+          "播放视频",
+          "下载电影",
+          "搜索字幕资源"
+        ],
+        "discoveryPolicy": "semantic_gate"
+      },
+      "tool": {
+        "toolName": "whisperxExtractSubtitle",
+        "componentId": "ai.whisperx-subtitle",
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/subtitles/extract"
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            },
+            "language": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "accurate"
+              ]
+            },
+            "align": {
+              "type": "boolean"
+            },
+            "formats": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "srt",
+                  "vtt",
+                  "json"
+                ]
+              }
+            }
+          },
+          "required": [
+            "source"
+          ]
+        },
+        "resultSchema": {
+          "type": "object"
+        },
+        "requiredPermissions": [
+          "app_tool_call",
+          "file_read",
+          "file_write"
+        ],
+        "timeoutMs": 60000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      },
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/health"
+        },
+        "timeoutMs": 5000,
+        "cacheTtlMs": 30000
+      }
+    },
+    {
+      "id": "whisperx-subtitle-get-task",
+      "name": "Get subtitle task",
+      "description": "Read a WhisperX subtitle extraction task by id.",
+      "category": "media",
+      "domain": "media",
+      "capabilityIntent": "subtitle.task.get",
+      "version": "1.0.0",
+      "enabled": true,
+      "tags": [
+        "subtitle",
+        "task"
+      ],
+      "catalog": {
+        "operationKind": 1,
+        "costClass": 1,
+        "latencyClass": 1,
+        "sideEffectLevel": 1,
+        "tags": [
+          "subtitle",
+          "task"
+        ]
+      },
+      "tool": {
+        "toolName": "whisperxGetSubtitleTask",
+        "componentId": "ai.whisperx-subtitle",
+        "endpoint": {
+          "type": "http",
+          "path": "/v1/subtitles/tasks"
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "task_id"
+          ]
+        },
+        "resultSchema": {
+          "type": "object"
+        },
+        "requiredPermissions": [
+          "app_tool_call"
+        ],
+        "timeoutMs": 10000,
+        "requiresConfirmation": false,
+        "authPolicy": "nexusgen_user"
+      },
+      "availabilityProbe": {
+        "endpoint": {
+          "type": "http",
+          "path": "/health"
+        },
+        "timeoutMs": 5000,
+        "cacheTtlMs": 30000
+      }
+    }
+  ]
+}

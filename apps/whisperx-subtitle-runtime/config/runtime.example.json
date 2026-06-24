@@ -1,0 +1,17 @@
+{
+  "service_name": "whisperx-subtitle-runtime",
+  "listen_addr": "0.0.0.0",
+  "listen_port": 8080,
+  "workspace_root": "/workspace",
+  "state_dir": "/state",
+  "model_dir": "/models",
+  "ffmpeg_bin": "/usr/lib/jellyfin-ffmpeg/ffmpeg",
+  "default_model": "large-v3-turbo",
+  "accurate_model": "large-v3",
+  "device": "auto",
+  "compute_type": "auto",
+  "max_concurrent_tasks": 1,
+  "segment_max_chars": 42,
+  "segment_max_duration_sec": 7.0,
+  "segment_pause_sec": 0.8
+}
