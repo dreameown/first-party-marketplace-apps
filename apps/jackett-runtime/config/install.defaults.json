@@ -2,9 +2,9 @@
   "install_root": "/opt/nas-stack/apps/jackett-runtime",
   "state_root": "/var/lib/nas/apps/jackett-runtime",
   "installer_state_dir": "/var/lib/nas/app-installers/jackett-runtime",
-  "package_version": "202606.19",
+  "package_version": "202606.20",
   "compose_project_name": "nas-jackett",
-  "adapter_image": "docker.nexusgen.one/library/nas-jackett-adapter:202606.19",
+  "adapter_image": "docker.nexusgen.one/library/nas-jackett-adapter:202606.20",
   "jackett_image": "docker.nexusgen.one/lscr/linuxserver/jackett:latest",
   "require_local_runtime_images": false,
   "runtime_image_archives": [
