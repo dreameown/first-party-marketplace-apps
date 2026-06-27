@@ -124,6 +124,27 @@
         "jackett",
         "search"
       ],
+      "promptLexicon": {
+        "resourceTypes": [
+          {
+            "id": "download",
+            "terms": ["bt", "torrent", "magnet", "磁力", "种子"]
+          }
+        ],
+        "semanticPrototypes": [
+          {
+            "id": "download.bt.search",
+            "threshold": 0.58,
+            "operations": ["search"],
+            "resourceTypes": ["download"],
+            "texts": [
+              "搜索 BT 种子或磁力资源",
+              "查找 torrent 种子和 magnet 链接",
+              "search for bt torrent or magnet resources"
+            ]
+          }
+        ]
+      },
       "catalog": {
         "operationKind": 1,
         "costClass": 2,
@@ -146,7 +167,65 @@
           "删除文件",
           "转码视频"
         ],
-        "discoveryPolicy": "keyword_gate"
+        "discoveryPolicy": "keyword_gate",
+        "queryPlanning": {
+          "downloadSearchTerms": {
+            "actionTerms": [
+              "搜索一下",
+              "搜索",
+              "查找一下",
+              "查找",
+              "找一下",
+              "找",
+              "帮我",
+              "给我",
+              "please",
+              "search for",
+              "search",
+              "find",
+              "look for"
+            ],
+            "resourceIntentTerms": [
+              "下载资源",
+              "电影资源",
+              "影视资源",
+              "资源",
+              "种子",
+              "磁力",
+              "磁链",
+              "torrent",
+              "bt",
+              "magnet",
+              "download"
+            ],
+            "mediaTypeTerms": [
+              { "text": "电影", "mediaType": 1 },
+              { "text": "影片", "mediaType": 1 },
+              { "text": "movie", "mediaType": 1 },
+              { "text": "movies", "mediaType": 1 },
+              { "text": "剧集", "mediaType": 2 },
+              { "text": "电视剧", "mediaType": 2 },
+              { "text": "番剧", "mediaType": 2 },
+              { "text": "全集", "mediaType": 2 },
+              { "text": "series", "mediaType": 2 },
+              { "text": "tv", "mediaType": 2 },
+              { "text": "音乐", "mediaType": 3 },
+              { "text": "专辑", "mediaType": 3 },
+              { "text": "软件", "mediaType": 4 }
+            ],
+            "connectorTerms": [
+              "并下载",
+              "并且下载",
+              "然后下载",
+              "可以下载",
+              "能下载",
+              "可下载",
+              "下载",
+              "的",
+              "以及"
+            ]
+          }
+        }
       },
       "presentation": {
         "bubbleTemplateId": "bt-search.results.v1",
