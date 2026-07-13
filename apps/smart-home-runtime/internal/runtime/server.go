@@ -16,21 +16,31 @@ import (
 type Server struct {
 	config    Config
 	workflows *workflow.Registry
+	mcp       http.Handler
 }
 
-func NewServer(config Config, workflows *workflow.Registry) *Server {
+func NewServer(config Config, workflows *workflow.Registry, mcpHandler http.Handler) *Server {
 	if workflows == nil {
 		workflows = workflow.NewRegistry()
 	}
-	return &Server{config: config, workflows: workflows}
+	return &Server{config: config, workflows: workflows, mcp: mcpHandler}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
+	mux.HandleFunc("POST /mcp", s.handleMCP)
 	mux.HandleFunc("POST /v1/workflows/register", s.handleRegister)
 	mux.HandleFunc("POST /v1/workflows/unregister", s.handleUnregister)
 	return mux
+}
+
+func (s *Server) handleMCP(w http.ResponseWriter, request *http.Request) {
+	if s.mcp == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]int{"code": 1004})
+		return
+	}
+	s.mcp.ServeHTTP(w, request)
 }
 
 func (s *Server) Serve(ctx context.Context) error {
