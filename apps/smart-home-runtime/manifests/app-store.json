@@ -12,7 +12,7 @@
   "version": "202607.13",
   "isOfficial": true,
   "publisher": "NexusGen",
-  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13",
+  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13@sha256:9ded696f37897d5070f35e2e099f8d43b1e72857cea143f491c9b44305e0e15e",
   "lifecyclePolicy": 1,
   "installMode": 2,
   "sortOrder": 40,
@@ -30,6 +30,13 @@
     "installerPackageVersion": "202607.13",
     "installerPackageArchiveType": 1
   },
+  "artifacts": [{
+    "id": "runtime-image",
+    "type": "docker_image_registry",
+    "componentId": "io.nexusgen.smart-home",
+    "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13@sha256:9ded696f37897d5070f35e2e099f8d43b1e72857cea143f491c9b44305e0e15e",
+    "required": true
+  }],
   "agentCapabilityExtensions": {
     "schemaVersion": 1,
     "mode": 1,
