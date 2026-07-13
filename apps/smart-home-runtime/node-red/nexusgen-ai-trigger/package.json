@@ -1,0 +1,14 @@
+{
+  "name": "node-red-contrib-nexusgen-ai-trigger",
+  "version": "1.0.0",
+  "description": "NexusGen controlled AI flow trigger for Node-RED",
+  "license": "Apache-2.0",
+  "node-red": {
+    "nodes": {
+      "nexusgen-ai-trigger": "nodes/ai-flow-trigger.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

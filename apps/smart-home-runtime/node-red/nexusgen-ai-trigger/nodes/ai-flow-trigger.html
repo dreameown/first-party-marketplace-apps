@@ -1,0 +1,25 @@
+<script type="text/javascript">
+RED.nodes.registerType('nexusgen-ai-flow-trigger', {
+  category: 'NexusGen',
+  color: '#dce8f5',
+  defaults: {
+    workflowId: { value: '', required: true },
+    name: { value: '', required: true },
+    description: { value: '' },
+    inputSchema: { value: '{"type":"object","properties":{}}', required: true },
+    risk: { value: 0, required: true, validate: RED.validators.number() }
+  },
+  inputs: 0,
+  outputs: 1,
+  icon: 'font-awesome/fa-play',
+  label: function() { return this.name || 'AI Flow Trigger'; }
+});
+</script>
+
+<script type="text/html" data-template-name="nexusgen-ai-flow-trigger">
+  <div class="form-row"><label for="node-input-workflowId">Workflow ID</label><input id="node-input-workflowId" type="text"></div>
+  <div class="form-row"><label for="node-input-name">Name</label><input id="node-input-name" type="text"></div>
+  <div class="form-row"><label for="node-input-description">Description</label><input id="node-input-description" type="text"></div>
+  <div class="form-row"><label for="node-input-inputSchema">Input schema</label><input id="node-input-inputSchema" type="text"></div>
+  <div class="form-row"><label for="node-input-risk">Risk</label><input id="node-input-risk" type="number" min="0" max="2"></div>
+</script>
