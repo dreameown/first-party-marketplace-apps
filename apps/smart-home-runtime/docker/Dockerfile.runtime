@@ -12,7 +12,7 @@ FROM home-assistant-base AS node-red-runtime
 RUN npm install --global --omit=dev node-red@4.1.2 node-red-contrib-home-assistant-websocket@0.79.2 && npm cache clean --force
 
 FROM node-red-runtime AS ha-mcp-runtime
-RUN pip install --no-cache-dir ha-mcp==7.5.0
+RUN pip install --no-cache-dir ha-mcp==7.12.1
 
 FROM ha-mcp-runtime AS nexusgen-node-runtime
 COPY node-red/nexusgen-ai-trigger /opt/nexusgen-ai-trigger
