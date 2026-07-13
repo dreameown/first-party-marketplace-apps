@@ -9,10 +9,11 @@
   "type": "docker",
   "category": "smart_home",
   "icon": "home",
-  "version": "202607.13",
+  "version": "202607.14",
+  "size": "Smart home Docker runtime",
   "isOfficial": true,
   "publisher": "NexusGen",
-  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13@sha256:9ded696f37897d5070f35e2e099f8d43b1e72857cea143f491c9b44305e0e15e",
+  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.14@sha256:9ded696f37897d5070f35e2e099f8d43b1e72857cea143f491c9b44305e0e15e",
   "lifecyclePolicy": 1,
   "installMode": 2,
   "sortOrder": 40,
@@ -25,16 +26,16 @@
     "socketPath": "/run/nas/smart-home/runtime.sock",
     "installerRoot": "/opt/nas-stack/app-installers/smart-home-runtime",
     "appRoot": "/opt/nas-stack/apps/smart-home-runtime",
-    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.13.tar.gz",
+    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.14.tar.gz",
     "installerPackageSha256": "",
-    "installerPackageVersion": "202607.13",
+    "installerPackageVersion": "202607.14",
     "installerPackageArchiveType": 1
   },
   "artifacts": [{
     "id": "runtime-image",
     "type": "docker_image_registry",
     "componentId": "io.nexusgen.smart-home",
-    "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13@sha256:9ded696f37897d5070f35e2e099f8d43b1e72857cea143f491c9b44305e0e15e",
+    "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.14@sha256:9ded696f37897d5070f35e2e099f8d43b1e72857cea143f491c9b44305e0e15e",
     "required": true
   }],
   "agentCapabilityExtensions": {
