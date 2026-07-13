@@ -1,0 +1,5 @@
+FROM nodered/node-red:4.1.2-22
+USER root
+COPY node-red/nexusgen-ai-trigger /opt/nexusgen-ai-trigger
+RUN npm install --omit=dev /opt/nexusgen-ai-trigger && npm cache clean --force
+USER node-red

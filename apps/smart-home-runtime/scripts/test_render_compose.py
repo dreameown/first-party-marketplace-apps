@@ -1,8 +1,9 @@
 import importlib.util
 import unittest
+from pathlib import Path
 
 
-spec = importlib.util.spec_from_file_location("render_compose", "apps/smart-home-runtime/scripts/render_compose.py")
+spec = importlib.util.spec_from_file_location("render_compose", Path(__file__).with_name("render_compose.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
