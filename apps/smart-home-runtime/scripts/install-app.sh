@@ -8,4 +8,9 @@ mkdir -p "$INSTALL_ROOT"
 cp -R "$ROOT/." "$INSTALL_ROOT/"
 chmod +x "$INSTALL_ROOT/scripts/"*.sh "$INSTALL_ROOT/scripts/"*.py
 "$INSTALL_ROOT/scripts/install-systemd.sh"
-"$INSTALL_ROOT/scripts/start-runtime.sh"
+if ! "$INSTALL_ROOT/scripts/start-runtime.sh"; then
+  systemctl disable --now nas-smart-home-runtime.service || true
+  rm -f /etc/systemd/system/nas-smart-home-runtime.service
+  systemctl daemon-reload
+  exit 1
+fi
