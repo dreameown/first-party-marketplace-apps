@@ -1,4 +1,7 @@
 import importlib.util
+import json
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,6 +24,25 @@ class RenderComposeTest(unittest.TestCase):
         self.assertEqual(compose.count("  smart-home-runtime:\n"), 1)
         self.assertNotIn("git clone", compose)
         self.assertNotIn("npm install", compose)
+
+    def test_main_creates_missing_output_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            layout = root / "layout.json"
+            output = root / "generated" / "docker-compose.yml"
+            layout.write_text(json.dumps({
+                "runtime_image": "registry/smart-home-runtime:1",
+                "state_root": "/var/lib/nas/apps/smart-home-runtime",
+                "ha_port": 8123,
+                "node_red_port": 1880,
+            }))
+            original = sys.argv
+            try:
+                sys.argv = ["render_compose.py", str(layout), str(output)]
+                self.assertEqual(module.main(), 0)
+            finally:
+                sys.argv = original
+            self.assertTrue(output.is_file())
 
 
 if __name__ == "__main__":

@@ -26,7 +26,9 @@ def main() -> int:
     if len(sys.argv) != 3:
         return 2
     layout = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    Path(sys.argv[2]).write_text(render(layout), encoding="utf-8")
+    output = Path(sys.argv[2])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(render(layout), encoding="utf-8")
     return 0
 
 
