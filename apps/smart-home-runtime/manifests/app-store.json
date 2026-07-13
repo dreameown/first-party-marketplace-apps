@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "io.nexusgen.smart-home",
+  "name": "NexusGen Smart Home",
+  "displayName": "智能家居",
+  "desktopName": "智能家居",
+  "shortDescription": "Installs Home Assistant, Node-RED, and controlled smart-home MCP tools.",
+  "description": "A first-party Docker package for Home Assistant, preconfigured Node-RED, and a policy-controlled MCP gateway.",
+  "type": "docker",
+  "category": "smart_home",
+  "icon": "home",
+  "version": "202607.13",
+  "isOfficial": true,
+  "publisher": "NexusGen",
+  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-gateway:202607.13",
+  "lifecyclePolicy": 1,
+  "installMode": 2,
+  "sortOrder": 40,
+  "tags": ["smart-home", "home-assistant", "node-red", "mcp"],
+  "webPort": 8123,
+  "component": {
+    "id": "io.nexusgen.smart-home",
+    "serviceName": "nas-smart-home-runtime",
+    "stateKey": "smart-home-runtime",
+    "socketPath": "/run/nas/smart-home/runtime.sock",
+    "installerRoot": "/opt/nas-stack/app-installers/smart-home-runtime",
+    "appRoot": "/opt/nas-stack/apps/smart-home-runtime",
+    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.13.tar.gz",
+    "installerPackageSha256": "",
+    "installerPackageVersion": "202607.13",
+    "installerPackageArchiveType": 1
+  },
+  "agentCapabilityExtensions": {
+    "schemaVersion": 1,
+    "mode": 1,
+    "skillInjection": false,
+    "domains": ["smart_home"],
+    "capabilityIds": ["smart-home-mcp"]
+  },
+  "agentCapabilities": [{
+    "id": "smart-home-mcp",
+    "name": "Smart home MCP",
+    "description": "Use approved Home Assistant tools and explicitly published Node-RED workflows.",
+    "category": "smart_home",
+    "domain": "smart_home",
+    "capabilityIntent": "smart_home.control",
+    "version": "1.0.0",
+    "enabled": true,
+    "tool": {
+      "toolName": "smartHomeMcp",
+      "componentId": "io.nexusgen.smart-home",
+      "endpoint": {"type": "http", "path": "/mcp"},
+      "socketTransport": "unix_http",
+      "socketPath": "/run/nas/smart-home/runtime.sock",
+      "inputSchema": {"type": "object"},
+      "requiredPermissions": ["app_tool_call"],
+      "timeoutMs": 30000,
+      "requiresConfirmation": false,
+      "authPolicy": "nexusgen_user"
+    }
+  }]
+}
