@@ -12,7 +12,7 @@
   "version": "202607.13",
   "isOfficial": true,
   "publisher": "NexusGen",
-  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-gateway:202607.13",
+  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13",
   "lifecyclePolicy": 1,
   "installMode": 2,
   "sortOrder": 40,

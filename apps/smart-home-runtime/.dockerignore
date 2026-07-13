@@ -1,0 +1,6 @@
+dist
+generated
+downloads
+**/__pycache__
+**/*.pyc
+**/.DS_Store

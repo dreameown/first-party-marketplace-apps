@@ -1,0 +1,26 @@
+FROM golang:1.24-alpine AS gateway-build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/smart-home-gateway ./cmd/gateway
+
+FROM ghcr.io/home-assistant/home-assistant:2026.7.2 AS home-assistant-base
+RUN apk add --no-cache nodejs npm supervisor
+
+FROM home-assistant-base AS node-red-runtime
+RUN npm install --global --omit=dev node-red@4.1.2 node-red-contrib-home-assistant-websocket@0.79.2 && npm cache clean --force
+
+FROM node-red-runtime AS ha-mcp-runtime
+RUN pip install --no-cache-dir ha-mcp==7.5.0
+
+FROM ha-mcp-runtime AS nexusgen-node-runtime
+COPY node-red/nexusgen-ai-trigger /opt/nexusgen-ai-trigger
+RUN npm install --global --omit=dev /opt/nexusgen-ai-trigger && npm cache clean --force
+
+FROM nexusgen-node-runtime
+COPY docker/supervisord.conf /etc/supervisord.conf
+COPY docker/entrypoint.sh /entrypoint.sh
+COPY --from=gateway-build /out/smart-home-gateway /usr/local/bin/smart-home-gateway
+RUN chmod 0755 /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh"]

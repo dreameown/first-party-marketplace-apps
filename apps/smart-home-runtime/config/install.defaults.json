@@ -3,10 +3,7 @@
   "install_root": "/opt/nas-stack/apps/smart-home-runtime",
   "state_root": "/var/lib/nas/apps/smart-home-runtime",
   "compose_project_name": "nas-smart-home",
-  "gateway_image": "docker.nexusgen.one/library/nas-smart-home-gateway:202607.13",
-  "home_assistant_image": "docker.nexusgen.one/homeassistant/home-assistant:2026.7.2",
-  "node_red_image": "docker.nexusgen.one/library/nas-smart-home-node-red:202607.13",
-  "ha_mcp_image": "docker.nexusgen.one/homeassistant-ai/ha-mcp:7.5.0",
+  "runtime_image": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.13",
   "home_assistant_port": 8123,
   "node_red_port": 1880
 }
