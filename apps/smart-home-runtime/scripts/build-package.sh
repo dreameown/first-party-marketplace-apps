@@ -5,7 +5,7 @@ VERSION="$(python3 -c 'import json; print(json.load(open("config/install.default
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 rm -f "$DIST/smart-home-runtime_${VERSION}.tar.gz" "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256"
-COPYFILE_DISABLE=1 tar --no-xattrs --exclude='./dist' --exclude='./.DS_Store' --exclude='._*' --exclude='./scripts/__pycache__' -C "$ROOT" -czf "$DIST/smart-home-runtime_${VERSION}.tar.gz" .
+COPYFILE_DISABLE=1 tar --no-xattrs --exclude='./dist' --exclude='./.DS_Store' --exclude='._*' --exclude='./scripts/__pycache__' --exclude='./scripts/test_*.py' -C "$ROOT" -czf "$DIST/smart-home-runtime_${VERSION}.tar.gz" .
 sha256sum "$DIST/smart-home-runtime_${VERSION}.tar.gz" > "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256"
 SHA256="$(awk '{print $1}' "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256")"
 python3 - "$ROOT/manifests/app-store.json" "$DIST/app-store.packaged.json" "$SHA256" <<'PY'

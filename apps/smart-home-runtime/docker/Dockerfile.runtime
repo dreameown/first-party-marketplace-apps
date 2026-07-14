@@ -21,6 +21,7 @@ RUN npm install --global --omit=dev /opt/nexusgen-ai-trigger && npm cache clean 
 FROM nexusgen-node-runtime
 COPY docker/supervisord.conf /etc/supervisord.conf
 COPY docker/entrypoint.sh /entrypoint.sh
+COPY docker/start-ha-mcp.sh /usr/local/bin/start-ha-mcp.sh
 COPY --from=gateway-build /out/smart-home-gateway /usr/local/bin/smart-home-gateway
-RUN chmod 0755 /entrypoint.sh
+RUN chmod 0755 /entrypoint.sh /usr/local/bin/start-ha-mcp.sh
 ENTRYPOINT ["/entrypoint.sh"]

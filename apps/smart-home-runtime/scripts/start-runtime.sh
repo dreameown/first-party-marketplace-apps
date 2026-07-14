@@ -17,8 +17,12 @@ layout={"runtime_image":data["runtime_image"],"state_root":state,"ha_port":data[
 json.dump({"service_name":"nas-smart-home-runtime","socket_path":"/run/nas/smart-home/runtime.sock","runtime_secret":secret,"ha_mcp_endpoint":"http://ha-mcp:8000/mcp"},open(f"{state}/gateway-runtime.json","w"))
 json.dump({"gatewayUrl":"http://gateway:39090","runtimeSecret":secret},open(f"{state}/node-red-runtime.json","w"))
 json.dump(layout,open(f"{state}/layout.json","w"))
+env_path=f"{state}/home-assistant-mcp.env"
+if not __import__("os").path.exists(env_path):
+    open(env_path,"w").write(f'HOMEASSISTANT_URL="{data.get("home_assistant_mcp_url","http://127.0.0.1:8123")}"\nHOMEASSISTANT_TOKEN=""\n')
 print(json.dumps(layout))
 PY
 python3 "$ROOT/scripts/render_compose.py" "$STATE/layout.json" "$ROOT/generated/docker-compose.yml"
+python3 "$ROOT/scripts/write_edge_proxy.py" "$DEFAULTS"
 PROJECT="$(python3 -c 'import json; print(json.load(open("'$DEFAULTS'"))["compose_project_name"])')"
 docker compose -p "$PROJECT" -f "$ROOT/generated/docker-compose.yml" up -d --remove-orphans
