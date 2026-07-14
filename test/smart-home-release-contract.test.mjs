@@ -27,6 +27,11 @@ test("smart home local installer declares every lifecycle script it ships", () =
   }
 });
 
+test("smart home declares external presentation in its published component metadata", () => {
+  assert.equal(manifest.appLaunchMode, undefined);
+  assert.equal(manifest.component.appLaunchMode, 3);
+});
+
 test("smart home release archive is reproducible", () => {
   const buildScript = path.join(appRoot, "scripts/build-package.sh");
   const version = manifest.version;
@@ -39,6 +44,14 @@ test("smart home release archive is reproducible", () => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
   execFileSync("bash", [buildScript, "--installer-package-url", packageUrl], { stdio: "inherit" });
   assert.equal(checksum(), first);
+
+  const packagedManifest = JSON.parse(
+    fs.readFileSync(path.join(appRoot, "dist", "app-store.packaged.json"), "utf8"),
+  );
+  assert.equal(packagedManifest.component.installerPackageSha256, first);
+  assert.equal(packagedManifest.component.appLaunchMode, 3);
+  assert.equal(packagedManifest.artifacts[0].type, "installer_package");
+  assert.equal(packagedManifest.artifacts[0].sha256, first);
 });
 
 test("smart home lifecycle serializes compose mutations with one shared runtime lock", () => {
