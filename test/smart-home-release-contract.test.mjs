@@ -35,6 +35,7 @@ test("smart home release archive is reproducible", () => {
 
   execFileSync("bash", [buildScript, "--installer-package-url", packageUrl], { stdio: "inherit" });
   const first = checksum();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
   execFileSync("bash", [buildScript, "--installer-package-url", packageUrl], { stdio: "inherit" });
   assert.equal(checksum(), first);
 });

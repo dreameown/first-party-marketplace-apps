@@ -11,7 +11,13 @@ if [[ -z "${PACKAGE_URL}" ]]; then
 fi
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
-rm -f "$DIST/smart-home-runtime_${VERSION}.tar.gz" "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256"
+ARCHIVE="$DIST/smart-home-runtime_${VERSION}.tar.gz"
+ARCHIVE_STAGING="$(mktemp "$DIST/.smart-home-runtime_${VERSION}.tar.gz.XXXXXX")"
+TAR_STAGING="$(mktemp "$DIST/.smart-home-runtime_${VERSION}.tar.XXXXXX")"
+cleanup_staging() {
+  rm -f "$ARCHIVE_STAGING" "$TAR_STAGING"
+}
+trap cleanup_staging EXIT
 python3 - "$ROOT/manifests/app-store.json" "$ROOT/config/install.defaults.json" "$PACKAGE_URL" <<'PY'
 import json
 import sys
@@ -66,7 +72,9 @@ for field in lifecycle_fields:
     if not (manifest_path.parent.parent / relative_path).is_file():
         raise SystemExit(f"component.{field} does not exist in the package source")
 PY
-COPYFILE_DISABLE=1 tar --no-xattrs --exclude='./dist' --exclude='./.DS_Store' --exclude='._*' --exclude='./scripts/__pycache__' --exclude='./scripts/test_*.py' -C "$ROOT" -czf "$DIST/smart-home-runtime_${VERSION}.tar.gz" .
+COPYFILE_DISABLE=1 tar --no-xattrs --exclude='./dist' --exclude='./.DS_Store' --exclude='._*' --exclude='./scripts/__pycache__' --exclude='./scripts/test_*.py' -C "$ROOT" -cf "$TAR_STAGING" .
+gzip -n -c "$TAR_STAGING" > "$ARCHIVE_STAGING"
+mv -f "$ARCHIVE_STAGING" "$ARCHIVE"
 python3 - "$ROOT/manifests/app-store.json" "$DIST/smart-home-runtime_${VERSION}.tar.gz" <<'PY'
 import json
 import tarfile
@@ -82,7 +90,7 @@ for field in ("installScript", "continueScript", "startScript", "updateScript", 
     if f"./{relative_path}" not in package_entries:
         raise SystemExit(f"component.{field} is missing from the installer archive")
 PY
-sha256sum "$DIST/smart-home-runtime_${VERSION}.tar.gz" > "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256"
+sha256sum "$ARCHIVE" > "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256"
 SHA256="$(awk '{print $1}' "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256")"
 python3 - "$ROOT/manifests/app-store.json" "$DIST/app-store.packaged.json" "$SHA256" "$PACKAGE_URL" <<'PY'
 import json
@@ -114,5 +122,5 @@ manifest["artifacts"] = [installer, *artifacts]
 json.dump(manifest, open(destination, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 open(destination, "a", encoding="utf-8").write("\n")
 PY
-echo "$DIST/smart-home-runtime_${VERSION}.tar.gz"
+echo "$ARCHIVE"
 echo "$DIST/app-store.packaged.json"
