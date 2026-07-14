@@ -29,8 +29,9 @@ test("smart home local installer declares every lifecycle script it ships", () =
 
 test("smart home release archive is reproducible", () => {
   const buildScript = path.join(appRoot, "scripts/build-package.sh");
-  const packageUrl = "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.19.tar.gz";
-  const archive = path.join(appRoot, "dist/smart-home-runtime_202607.19.tar.gz");
+  const version = manifest.version;
+  const packageUrl = manifest.component.installerPackageUrl;
+  const archive = path.join(appRoot, `dist/smart-home-runtime_${version}.tar.gz`);
   const checksum = () => crypto.createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
 
   execFileSync("bash", [buildScript, "--installer-package-url", packageUrl], { stdio: "inherit" });
@@ -38,4 +39,15 @@ test("smart home release archive is reproducible", () => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
   execFileSync("bash", [buildScript, "--installer-package-url", packageUrl], { stdio: "inherit" });
   assert.equal(checksum(), first);
+});
+
+test("smart home lifecycle serializes compose mutations with one shared runtime lock", () => {
+  const startRuntime = fs.readFileSync(path.join(appRoot, "scripts/start-runtime.sh"), "utf8");
+  const stopRuntime = fs.readFileSync(path.join(appRoot, "scripts/stop-runtime.sh"), "utf8");
+
+  assert.ok(fs.statSync(path.join(appRoot, "scripts/runtime-lock.sh")).isFile());
+  assert.ok(startRuntime.includes('source "$ROOT/scripts/runtime-lock.sh"'));
+  assert.ok(stopRuntime.includes('source "$ROOT/scripts/runtime-lock.sh"'));
+  assert.ok(startRuntime.includes('acquire_runtime_lock "$STATE"'));
+  assert.ok(stopRuntime.includes('acquire_runtime_lock "$STATE"'));
 });
