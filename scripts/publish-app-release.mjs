@@ -238,6 +238,45 @@ function updateInstallerFields(manifest, publicUrl, sha256) {
   }
 }
 
+function isSubpath(parentPath, childPath) {
+  const relative = path.relative(parentPath, childPath);
+  return relative === "" || Boolean(relative && !relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+function isSha256(value) {
+  const checksum = String(value || "").trim();
+  return checksum.length === 64 && [...checksum].every((character) =>
+    (character >= "0" && character <= "9") || (character >= "a" && character <= "f"));
+}
+
+function validateSealedInstallerManifest(manifestPath, appRoot, manifest) {
+  const distRoot = path.join(appRoot, "dist");
+  if (!isSubpath(distRoot, manifestPath)) {
+    fail(`publish manifest must be a sealed dist manifest, got: ${manifestPath}`);
+  }
+  const component = manifest.component || {};
+  const packageSha = String(component.installerPackageSha256 || "").trim();
+  if (!isSha256(packageSha)) {
+    fail("sealed manifest component.installerPackageSha256 must be a 64-character lowercase sha256");
+  }
+  for (const field of ["installScript", "continueScript", "startScript", "updateScript", "stopScript", "uninstallScript"]) {
+    const script = String(component[field] || "").trim();
+    if (!script || path.isAbsolute(script) || script.split(path.sep).includes("..")) {
+      fail(`sealed manifest component.${field} must be a package-relative script`);
+    }
+  }
+  const installerArtifact = Array.isArray(manifest.artifacts)
+    ? manifest.artifacts.find((artifact) => artifact?.type === "installer_package")
+    : undefined;
+  if (!installerArtifact) fail("sealed manifest must include an installer_package artifact");
+  if (installerArtifact.sha256 !== packageSha) {
+    fail("installer_package artifact sha256 must match component.installerPackageSha256");
+  }
+  if (installerArtifact.url !== component.installerPackageUrl) {
+    fail("installer_package artifact url must match component.installerPackageUrl");
+  }
+}
+
 function componentFromManifest(appManifest) {
   const component = { ...(appManifest.component || {}) };
   for (const key of [
@@ -414,6 +453,9 @@ async function verifyPublicApi(appStore, body) {
   if (app.version !== body.version) mismatches.push(`version ${app.version} != ${body.version}`);
   if (app.component?.installerPackageUrl !== body.component?.installerPackageUrl) mismatches.push("installerPackageUrl mismatch");
   if (app.component?.installerPackageSha256 !== body.component?.installerPackageSha256) mismatches.push("installerPackageSha256 mismatch");
+  for (const field of ["installScript", "continueScript", "startScript", "updateScript", "stopScript", "uninstallScript"]) {
+    if (app.component?.[field] !== body.component?.[field]) mismatches.push(`${field} mismatch`);
+  }
   const artifactCount = Array.isArray(app.artifacts) ? app.artifacts.length : 0;
   if (Array.isArray(body.artifacts) && artifactCount !== body.artifacts.length) {
     mismatches.push(`artifact count ${artifactCount} != ${body.artifacts.length}`);
@@ -493,6 +535,7 @@ async function main() {
   const sha256 = isBuiltinCapability ? "" : fileSha256(packagePath);
   const packagedManifest = readJson(manifestPath);
   if (!isBuiltinCapability) updateInstallerFields(packagedManifest, computedPublicUrl, sha256);
+  if (!isBuiltinCapability) validateSealedInstallerManifest(manifestPath, appRoot, packagedManifest);
   if (!args.dryRun && !isBuiltinCapability) {
     sidecarSha(packagePath, sha256);
     writeJson(manifestPath, packagedManifest);
