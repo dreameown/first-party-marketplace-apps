@@ -9,7 +9,7 @@
   "type": "docker",
   "category": "smart_home",
   "icon": "home",
-  "version": "202607.24",
+  "version": "202607.25",
   "size": "Smart home Docker runtime",
   "isOfficial": true,
   "publisher": "NexusGen",
@@ -32,19 +32,11 @@
     "updateScript": "scripts/update-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.24.tar.gz",
+    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.25.tar.gz",
     "installerPackageSha256": "",
-    "installerPackageVersion": "202607.24",
+    "installerPackageVersion": "202607.25",
     "installerPackageArchiveType": 1,
-    "appLaunchMode": 2,
-    "edgeProxy": {
-      "appProxy": {
-        "surfaceMode": 2,
-        "responseHeaderPolicy": {
-          "frameEmbedding": 2
-        }
-      }
-    }
+    "appLaunchMode": 3
   },
   "artifacts": [{
     "id": "runtime-image",

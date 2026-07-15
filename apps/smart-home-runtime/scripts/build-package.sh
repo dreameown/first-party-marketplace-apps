@@ -53,12 +53,14 @@ if package_version != version:
     raise SystemExit("install.defaults package_version must match app-store version")
 if component.get("installerPackageVersion") != version:
     raise SystemExit("component installerPackageVersion must match app-store version")
-if not package_url.endswith(f"smart-home-runtime_{version}.tar.gz"):
+parsed_package_url = urlparse(package_url)
+if parsed_package_url.scheme not in {"http", "https"} or not parsed_package_url.netloc:
+    raise SystemExit("installer package URL must be an absolute http(s) URL")
+if Path(parsed_package_url.path).name != f"smart-home-runtime_{version}.tar.gz":
     raise SystemExit("installer package URL must end with the versioned package file name")
-package_path = urlparse(package_url).path
-if not package_path.startswith("/smart-home-runtime/"):
+if not parsed_package_url.path.startswith("/smart-home-runtime/"):
     raise SystemExit("installer package URL must be under /smart-home-runtime/")
-if "/home-assistant-runtime/" in package_path:
+if "/home-assistant-runtime/" in parsed_package_url.path:
     raise SystemExit("installer package URL must not use the legacy home-assistant-runtime namespace")
 if str(component.get("installerPackageSha256") or "").strip():
     raise SystemExit("source manifest installerPackageSha256 must stay empty; publish dist/app-store.packaged.json")
