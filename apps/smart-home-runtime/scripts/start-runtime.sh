@@ -6,9 +6,10 @@ STATE="$(python3 -c 'import json; print(json.load(open("'$DEFAULTS'"))["state_ro
 source "$ROOT/scripts/runtime-lock.sh"
 acquire_runtime_lock "$STATE"
 python3 - "$DEFAULTS" "$STATE" "$ROOT/generated/docker-compose.yml" <<'PY'
-import json, secrets, sys
+import json, os, secrets, sys
 defaults, state, compose = sys.argv[1:]
 data=json.load(open(defaults))
+os.makedirs(state, exist_ok=True)
 secret_path=f"{state}/runtime-secret.json"
 try: secret=json.load(open(secret_path))["runtime_secret"]
 except FileNotFoundError:

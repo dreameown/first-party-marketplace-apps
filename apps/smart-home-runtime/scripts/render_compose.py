@@ -17,8 +17,8 @@ def render(layout: dict) -> str:
       - "{root}:/data"
       - "/run/nas:/run/nas"
     ports:
-      - "127.0.0.1:{layout["ha_port"]}:8123"
-      - "127.0.0.1:{layout["node_red_port"]}:1880"
+      - "0.0.0.0:{layout["ha_port"]}:8123"
+      - "0.0.0.0:{layout["node_red_port"]}:1880"
 '''
 
 

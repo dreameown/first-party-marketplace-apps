@@ -64,3 +64,30 @@ test("smart home lifecycle serializes compose mutations with one shared runtime 
   assert.ok(startRuntime.includes('acquire_runtime_lock "$STATE"'));
   assert.ok(stopRuntime.includes('acquire_runtime_lock "$STATE"'));
 });
+
+test("smart home update uses staged replace with rollback instead of reinstalling", () => {
+  const updateApp = fs.readFileSync(path.join(appRoot, "scripts/update-app.sh"), "utf8");
+
+  assert.equal(updateApp.includes("install-app.sh"), false);
+  assert.match(updateApp, /staging_root=/);
+  assert.match(updateApp, /backup_root=/);
+  assert.match(updateApp, /rollback_install_root/);
+  assert.match(updateApp, /--source-root/);
+  assert.match(updateApp, /--install-root/);
+});
+
+test("smart home compose publishes Home Assistant and Node-RED on the LAN interface", () => {
+  const renderCompose = fs.readFileSync(path.join(appRoot, "scripts/render_compose.py"), "utf8");
+
+  assert.ok(renderCompose.includes('"0.0.0.0:{layout["ha_port"]}:8123"'));
+  assert.ok(renderCompose.includes('"0.0.0.0:{layout["node_red_port"]}:1880"'));
+  assert.equal(renderCompose.includes('"127.0.0.1:{layout["ha_port"]}:8123"'), false);
+  assert.equal(renderCompose.includes('"127.0.0.1:{layout["node_red_port"]}:1880"'), false);
+});
+
+test("smart home release script directory contains no test files", () => {
+  const scriptsRoot = path.join(appRoot, "scripts");
+  const testFiles = fs.readdirSync(scriptsRoot).filter((name) => name.startsWith("test_"));
+
+  assert.deepEqual(testFiles, []);
+});
