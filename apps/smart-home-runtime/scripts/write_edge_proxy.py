@@ -5,13 +5,22 @@ from pathlib import Path
 
 
 def render_fragment(defaults: dict) -> dict:
+    service_key = defaults["edge_proxy_service_key"]
     return {
         "service_upstreams": {
-            defaults["edge_proxy_service_key"]: {
+            service_key: {
                 "host": "127.0.0.1",
                 "port": int(defaults["home_assistant_port"]),
             }
-        }
+        },
+        "app_proxy": {
+            service_key: {
+                "surface_mode": 2,
+                "response_header_policy": {
+                    "frame_embedding": 2,
+                },
+            }
+        },
     }
 
 

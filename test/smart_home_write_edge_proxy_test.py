@@ -25,7 +25,15 @@ class WriteEdgeProxyTest(unittest.TestCase):
                     "host": "127.0.0.1",
                     "port": 8123,
                 }
-            }
+            },
+            "app_proxy": {
+                "io.nexusgen.smart-home": {
+                    "surface_mode": 2,
+                    "response_header_policy": {
+                        "frame_embedding": 2,
+                    },
+                }
+            },
         })
 
     def test_main_writes_fragment_file(self):
@@ -44,9 +52,11 @@ class WriteEdgeProxyTest(unittest.TestCase):
                 self.assertEqual(module.main(), 0)
             finally:
                 sys.argv = original
+            written = json.loads(fragment.read_text(encoding="utf-8"))
+            self.assertEqual(written["service_upstreams"]["io.nexusgen.smart-home"]["port"], 8123)
             self.assertEqual(
-                json.loads(fragment.read_text(encoding="utf-8"))["service_upstreams"]["io.nexusgen.smart-home"]["port"],
-                8123,
+                written["app_proxy"]["io.nexusgen.smart-home"]["response_header_policy"]["frame_embedding"],
+                2,
             )
 
 

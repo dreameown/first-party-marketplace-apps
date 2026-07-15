@@ -27,9 +27,11 @@ test("smart home local installer declares every lifecycle script it ships", () =
   }
 });
 
-test("smart home declares external presentation in its published component metadata", () => {
+test("smart home declares embedded proxy presentation in its published component metadata", () => {
   assert.equal(manifest.appLaunchMode, undefined);
-  assert.equal(manifest.component.appLaunchMode, 3);
+  assert.equal(manifest.component.appLaunchMode, 2);
+  assert.equal(manifest.component.edgeProxy?.appProxy?.surfaceMode, 2);
+  assert.equal(manifest.component.edgeProxy?.appProxy?.responseHeaderPolicy?.frameEmbedding, 2);
 });
 
 test("smart home release archive is reproducible", () => {
@@ -49,7 +51,7 @@ test("smart home release archive is reproducible", () => {
     fs.readFileSync(path.join(appRoot, "dist", "app-store.packaged.json"), "utf8"),
   );
   assert.equal(packagedManifest.component.installerPackageSha256, first);
-  assert.equal(packagedManifest.component.appLaunchMode, 3);
+  assert.equal(packagedManifest.component.appLaunchMode, 2);
   assert.equal(packagedManifest.artifacts[0].type, "installer_package");
   assert.equal(packagedManifest.artifacts[0].sha256, first);
 });

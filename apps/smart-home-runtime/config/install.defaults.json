@@ -1,5 +1,5 @@
 {
-  "package_version": "202607.22",
+  "package_version": "202607.23",
   "install_root": "/opt/nas-stack/apps/smart-home-runtime",
   "state_root": "/var/lib/nas/apps/smart-home-runtime",
   "compose_project_name": "nas-smart-home",
