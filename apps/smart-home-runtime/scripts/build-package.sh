@@ -22,6 +22,7 @@ python3 - "$ROOT/manifests/app-store.json" "$ROOT/config/install.defaults.json" 
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 manifest_path, defaults_path, package_url = sys.argv[1:]
 manifest_path = Path(manifest_path)
@@ -54,6 +55,11 @@ if component.get("installerPackageVersion") != version:
     raise SystemExit("component installerPackageVersion must match app-store version")
 if not package_url.endswith(f"smart-home-runtime_{version}.tar.gz"):
     raise SystemExit("installer package URL must end with the versioned package file name")
+package_path = urlparse(package_url).path
+if not package_path.startswith("/smart-home-runtime/"):
+    raise SystemExit("installer package URL must be under /smart-home-runtime/")
+if "/home-assistant-runtime/" in package_path:
+    raise SystemExit("installer package URL must not use the legacy home-assistant-runtime namespace")
 if str(component.get("installerPackageSha256") or "").strip():
     raise SystemExit("source manifest installerPackageSha256 must stay empty; publish dist/app-store.packaged.json")
 digest = runtime_image.rpartition("@sha256:")[2]

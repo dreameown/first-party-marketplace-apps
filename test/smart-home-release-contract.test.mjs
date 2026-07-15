@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -38,8 +38,12 @@ test("smart home release archive is reproducible", () => {
   const buildScript = path.join(appRoot, "scripts/build-package.sh");
   const version = manifest.version;
   const packageUrl = manifest.component.installerPackageUrl;
+  const packagePath = new URL(packageUrl).pathname;
   const archive = path.join(appRoot, `dist/smart-home-runtime_${version}.tar.gz`);
   const checksum = () => crypto.createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
+
+  assert.ok(packagePath.startsWith("/smart-home-runtime/"));
+  assert.equal(packagePath.includes("/home-assistant-runtime/"), false);
 
   execFileSync("bash", [buildScript, "--installer-package-url", packageUrl], { stdio: "inherit" });
   const first = checksum();
@@ -51,9 +55,23 @@ test("smart home release archive is reproducible", () => {
     fs.readFileSync(path.join(appRoot, "dist", "app-store.packaged.json"), "utf8"),
   );
   assert.equal(packagedManifest.component.installerPackageSha256, first);
+  assert.equal(packagedManifest.component.installerPackageUrl, packageUrl);
   assert.equal(packagedManifest.component.appLaunchMode, 2);
   assert.equal(packagedManifest.artifacts[0].type, "installer_package");
+  assert.equal(packagedManifest.artifacts[0].url, packageUrl);
   assert.equal(packagedManifest.artifacts[0].sha256, first);
+});
+
+test("smart home release rejects installer package URLs outside its app namespace", () => {
+  const buildScript = path.join(appRoot, "scripts/build-package.sh");
+  const version = manifest.version;
+  const invalidPackageUrl = `https://installer.nexusgen.net/home-assistant-runtime/smart-home-runtime_${version}.tar.gz`;
+  const result = spawnSync("bash", [buildScript, "--installer-package-url", invalidPackageUrl], {
+    encoding: "utf8",
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /installer package URL must be under \/smart-home-runtime\//);
 });
 
 test("smart home lifecycle serializes compose mutations with one shared runtime lock", () => {
