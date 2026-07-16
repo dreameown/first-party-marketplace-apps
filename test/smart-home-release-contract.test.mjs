@@ -31,6 +31,13 @@ test("smart home declares external page presentation in its published component 
   assert.equal(manifest.appLaunchMode, undefined);
   assert.equal(manifest.component.appLaunchMode, 3);
   assert.equal(manifest.component.edgeProxy, undefined);
+  assert.deepEqual(
+    manifest.component.entrypoints.map((entrypoint) => [entrypoint.id, entrypoint.port, entrypoint.launchMode, entrypoint.relaySupported]),
+    [
+      ["home-assistant", 8123, 3, false],
+      ["node-red", 1880, 3, false],
+    ],
+  );
 });
 
 test("smart home release archive is reproducible", () => {
@@ -57,9 +64,31 @@ test("smart home release archive is reproducible", () => {
   assert.equal(packagedManifest.component.installerPackageUrl, packageUrl);
   assert.equal(packagedManifest.component.appLaunchMode, 3);
   assert.equal(packagedManifest.component.edgeProxy, undefined);
+  assert.equal(packagedManifest.component.entrypoints.length, 2);
   assert.equal(packagedManifest.artifacts[0].type, "installer_package");
   assert.equal(packagedManifest.artifacts[0].url, packageUrl);
   assert.equal(packagedManifest.artifacts[0].sha256, first);
+});
+
+test("smart home release archive excludes development test artifacts", () => {
+  const version = manifest.version;
+  const archive = path.join(appRoot, `dist/smart-home-runtime_${version}.tar.gz`);
+  if (!fs.existsSync(archive)) {
+    execFileSync("bash", [path.join(appRoot, "scripts/build-package.sh"), "--installer-package-url", manifest.component.installerPackageUrl], { stdio: "inherit" });
+  }
+  const list = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" })
+    .split("\n")
+    .map((entry) => entry.replace(/^\.\//, ""))
+    .filter(Boolean);
+  const testArtifacts = list.filter((entry) => {
+    const parts = entry.split("/");
+    return entry.endsWith("_test.go") ||
+      entry.endsWith(".test.js") ||
+      entry.endsWith(".pyc") ||
+      parts.includes("test") ||
+      parts.includes("__pycache__");
+  });
+  assert.deepEqual(testArtifacts, []);
 });
 
 test("smart home release rejects installer package URLs outside its app namespace", () => {

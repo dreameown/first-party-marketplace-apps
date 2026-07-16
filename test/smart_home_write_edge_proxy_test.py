@@ -14,29 +14,14 @@ spec.loader.exec_module(module)
 
 
 class WriteEdgeProxyTest(unittest.TestCase):
-    def test_render_fragment_uses_application_service_key_and_home_assistant_port(self):
+    def test_render_fragment_does_not_publish_home_assistant_as_embedded_proxy(self):
         fragment = module.render_fragment({
             "edge_proxy_service_key": "io.nexusgen.smart-home",
             "home_assistant_port": 8123,
         })
-        self.assertEqual(fragment, {
-            "service_upstreams": {
-                "io.nexusgen.smart-home": {
-                    "host": "127.0.0.1",
-                    "port": 8123,
-                }
-            },
-            "app_proxy": {
-                "io.nexusgen.smart-home": {
-                    "surface_mode": 2,
-                    "response_header_policy": {
-                        "frame_embedding": 2,
-                    },
-                }
-            },
-        })
+        self.assertEqual(fragment, {})
 
-    def test_main_writes_fragment_file(self):
+    def test_main_removes_stale_embedded_proxy_fragment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             defaults = root / "install.defaults.json"
@@ -52,12 +37,7 @@ class WriteEdgeProxyTest(unittest.TestCase):
                 self.assertEqual(module.main(), 0)
             finally:
                 sys.argv = original
-            written = json.loads(fragment.read_text(encoding="utf-8"))
-            self.assertEqual(written["service_upstreams"]["io.nexusgen.smart-home"]["port"], 8123)
-            self.assertEqual(
-                written["app_proxy"]["io.nexusgen.smart-home"]["response_header_policy"]["frame_embedding"],
-                2,
-            )
+            self.assertFalse(fragment.exists())
 
 
 if __name__ == "__main__":

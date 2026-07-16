@@ -36,7 +36,22 @@
     "installerPackageSha256": "",
     "installerPackageVersion": "202607.25",
     "installerPackageArchiveType": 1,
-    "appLaunchMode": 3
+    "appLaunchMode": 3,
+    "entrypoints": [{
+      "id": "home-assistant",
+      "name": "Home Assistant",
+      "port": 8123,
+      "path": "/",
+      "launchMode": 3,
+      "relaySupported": false
+    }, {
+      "id": "node-red",
+      "name": "Node-RED",
+      "port": 1880,
+      "path": "/",
+      "launchMode": 3,
+      "relaySupported": false
+    }]
   },
   "artifacts": [{
     "id": "runtime-image",

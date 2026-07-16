@@ -80,7 +80,18 @@ for field in lifecycle_fields:
     if not (manifest_path.parent.parent / relative_path).is_file():
         raise SystemExit(f"component.{field} does not exist in the package source")
 PY
-COPYFILE_DISABLE=1 tar --no-xattrs --exclude='./dist' --exclude='./.DS_Store' --exclude='._*' --exclude='./scripts/__pycache__' --exclude='./scripts/test_*.py' -C "$ROOT" -cf "$TAR_STAGING" .
+COPYFILE_DISABLE=1 tar --no-xattrs \
+  --exclude='./dist' \
+  --exclude='./.DS_Store' \
+  --exclude='._*' \
+  --exclude='*/__pycache__' \
+  --exclude='*.pyc' \
+  --exclude='*_test.go' \
+  --exclude='*.test.js' \
+  --exclude='*/test' \
+  --exclude='*/test/*' \
+  --exclude='./scripts/test_*.py' \
+  -C "$ROOT" -cf "$TAR_STAGING" .
 gzip -n -c "$TAR_STAGING" > "$ARCHIVE_STAGING"
 mv -f "$ARCHIVE_STAGING" "$ARCHIVE"
 python3 - "$ROOT/manifests/app-store.json" "$DIST/smart-home-runtime_${VERSION}.tar.gz" <<'PY'
@@ -97,6 +108,17 @@ for field in ("installScript", "continueScript", "startScript", "updateScript", 
     relative_path = component[field]
     if f"./{relative_path}" not in package_entries:
         raise SystemExit(f"component.{field} is missing from the installer archive")
+for entry in package_entries:
+    normalized = entry.lstrip("./")
+    parts = normalized.split("/")
+    if (
+        normalized.endswith("_test.go")
+        or normalized.endswith(".test.js")
+        or "__pycache__" in parts
+        or "test" in parts
+        or normalized.endswith(".pyc")
+    ):
+        raise SystemExit(f"test artifact must not be included in installer archive: {entry}")
 PY
 sha256sum "$ARCHIVE" > "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256"
 SHA256="$(awk '{print $1}' "$DIST/smart-home-runtime_${VERSION}.tar.gz.sha256")"
