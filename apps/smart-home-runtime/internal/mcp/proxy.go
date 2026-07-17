@@ -58,14 +58,19 @@ type WorkflowTools interface {
 	Call(context.Context, string, json.RawMessage) (json.RawMessage, *Error)
 }
 
+type HATools interface {
+	ListTools() []Tool
+	Allows(string) bool
+	Call(context.Context, Request, string, json.RawMessage) Response
+}
+
 type Proxy struct {
-	policy    Policy
-	upstream  Upstream
+	haTools   HATools
 	workflows WorkflowTools
 }
 
-func NewProxy(policy Policy, upstream Upstream, workflows WorkflowTools) *Proxy {
-	return &Proxy{policy: policy, upstream: upstream, workflows: workflows}
+func NewProxy(haTools HATools, workflows WorkflowTools) *Proxy {
+	return &Proxy{haTools: haTools, workflows: workflows}
 }
 
 func (p *Proxy) Handle(ctx context.Context, request Request) Response {
@@ -83,19 +88,9 @@ func (p *Proxy) Handle(ctx context.Context, request Request) Response {
 }
 
 func (p *Proxy) listTools(ctx context.Context, request Request) Response {
-	response, err := p.upstream.Call(ctx, request)
-	if err != nil {
-		return errorResponse(request.ID, ErrorInternal, "home assistant mcp is unavailable")
-	}
-	if response.Error != nil {
-		return response
-	}
-	var upstream ToolsListResult
-	if err := json.Unmarshal(response.Result, &upstream); err != nil {
-		return errorResponse(request.ID, ErrorInternal, "home assistant mcp returned invalid tools")
-	}
-	upstream.Tools = append(p.policy.FilterTools(upstream.Tools), p.workflows.ListTools()...)
-	result, err := json.Marshal(upstream)
+	_ = ctx
+	tools := append(p.haTools.ListTools(), p.workflows.ListTools()...)
+	result, err := json.Marshal(ToolsListResult{Tools: tools})
 	if err != nil {
 		return errorResponse(request.ID, ErrorInternal, "encode tool catalog")
 	}
@@ -114,14 +109,10 @@ func (p *Proxy) callTool(ctx context.Context, request Request) Response {
 		}
 		return Response{JSONRPC: JSONRPCVersion, ID: request.ID, Result: result}
 	}
-	if !p.policy.Allows(params.Name) {
-		return errorResponse(request.ID, ErrorMethodNotFound, "tool is not available")
+	if p.haTools.Allows(params.Name) {
+		return p.haTools.Call(ctx, request, params.Name, params.Arguments)
 	}
-	response, err := p.upstream.Call(ctx, request)
-	if err != nil {
-		return errorResponse(request.ID, ErrorInternal, "home assistant mcp is unavailable")
-	}
-	return response
+	return errorResponse(request.ID, ErrorMethodNotFound, "tool is not available")
 }
 
 func (p *Proxy) isWorkflowTool(toolName string) bool {

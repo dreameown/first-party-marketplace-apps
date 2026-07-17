@@ -134,9 +134,49 @@ test("smart home compose publishes Home Assistant and Node-RED on the LAN interf
   assert.equal(renderCompose.includes('"127.0.0.1:{layout["node_red_port"]}:1880"'), false);
 });
 
+test("smart home runtime image preinstalls pinned HACS without overwriting user data", () => {
+  const dockerfile = fs.readFileSync(path.join(appRoot, "docker/Dockerfile.runtime"), "utf8");
+  const entrypoint = fs.readFileSync(path.join(appRoot, "docker/entrypoint.sh"), "utf8");
+
+  assert.match(dockerfile, /ARG HACS_VERSION=2\.0\.5/);
+  assert.match(
+    dockerfile,
+    /ARG HACS_ZIP_SHA256=97be6b824a4f38e683728cc6dd72367f6b8bad0a43428b1b3b987a3087adf413/,
+  );
+  assert.ok(dockerfile.includes("https://github.com/hacs/integration/releases/download/${HACS_VERSION}/hacs.zip"));
+  assert.ok(dockerfile.includes("sha256sum -c -"));
+  assert.ok(dockerfile.includes("/opt/nexusgen/home-assistant/custom_components/hacs"));
+
+  assert.ok(entrypoint.includes("mkdir -p /data/home-assistant/custom_components"));
+  assert.ok(entrypoint.includes("[ ! -e /data/home-assistant/custom_components/hacs ]"));
+  assert.ok(entrypoint.includes("cp -a /opt/nexusgen/home-assistant/custom_components/hacs /data/home-assistant/custom_components/hacs"));
+});
+
 test("smart home release script directory contains no test files", () => {
   const scriptsRoot = path.join(appRoot, "scripts");
   const testFiles = fs.readdirSync(scriptsRoot).filter((name) => name.startsWith("test_"));
 
   assert.deepEqual(testFiles, []);
+});
+
+test("smart home image build script reads defaults relative to the app root", () => {
+  const buildImages = fs.readFileSync(path.join(appRoot, "scripts/build-images.sh"), "utf8");
+
+  assert.ok(buildImages.includes('"$ROOT/config/install.defaults.json"'));
+  assert.equal(buildImages.includes('open("config/install.defaults.json")'), false);
+});
+
+test("smart home MCP calling document describes the stable facade tools", () => {
+  const document = fs.readFileSync(path.join(appRoot, "docs/smart-home-mcp-calling.md"), "utf8");
+
+  for (const toolName of [
+    "nexusgen_ha_search_entities",
+    "nexusgen_ha_get_entity",
+    "nexusgen_ha_call_service",
+    "nexusgen_nodered_list_workflows",
+    "nexusgen_nodered_run_workflow",
+  ]) {
+    assert.ok(document.includes(toolName), `${toolName} must be documented`);
+  }
+  assert.ok(document.includes("不把上游 ha-mcp 的 raw tool catalog 直接暴露给 AI"));
 });

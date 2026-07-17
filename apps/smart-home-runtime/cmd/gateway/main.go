@@ -23,7 +23,11 @@ func main() {
 	}
 	registry := workflow.NewRegistry()
 	workflowTools := workflow.NewMCPTools(workflow.NewService(registry, workflow.NewHTTPInvoker(config.RuntimeSecret)))
-	proxy := mcp.NewProxy(mcp.NewPolicy([]string{"ha_get_state", "ha_search_entities", "ha_call_service", "ha_trigger_automation"}), mcp.NewHTTPUpstream(config.HAMCPEndpoint), workflowTools)
+	haTools := mcp.NewHomeAssistantTools(
+		mcp.NewPolicy([]string{"ha_get_state", "ha_search_entities", "ha_call_service"}),
+		mcp.NewHTTPUpstream(config.HAMCPEndpoint),
+	)
+	proxy := mcp.NewProxy(haTools, workflowTools)
 	mcpHandler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var payload mcp.Request
 		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {

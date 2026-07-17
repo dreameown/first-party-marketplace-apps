@@ -6,7 +6,7 @@ COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/smart-home-gateway ./cmd/gateway
 
 FROM ghcr.io/home-assistant/home-assistant:2026.7.2 AS home-assistant-base
-RUN apk add --no-cache nodejs npm supervisor
+RUN apk add --no-cache curl nodejs npm supervisor unzip
 
 FROM home-assistant-base AS node-red-runtime
 RUN npm install --global --omit=dev node-red@4.1.2 node-red-contrib-home-assistant-websocket@0.79.2 && npm cache clean --force
@@ -14,7 +14,17 @@ RUN npm install --global --omit=dev node-red@4.1.2 node-red-contrib-home-assista
 FROM node-red-runtime AS ha-mcp-runtime
 RUN pip install --no-cache-dir ha-mcp==7.12.1
 
-FROM ha-mcp-runtime AS nexusgen-node-runtime
+FROM ha-mcp-runtime AS hacs-runtime
+ARG HACS_VERSION=2.0.5
+ARG HACS_ZIP_SHA256=97be6b824a4f38e683728cc6dd72367f6b8bad0a43428b1b3b987a3087adf413
+RUN set -eux; \
+  mkdir -p /opt/nexusgen/home-assistant/custom_components/hacs; \
+  curl -fsSL "https://github.com/hacs/integration/releases/download/${HACS_VERSION}/hacs.zip" -o /tmp/hacs.zip; \
+  echo "${HACS_ZIP_SHA256}  /tmp/hacs.zip" | sha256sum -c -; \
+  unzip -q /tmp/hacs.zip -d /opt/nexusgen/home-assistant/custom_components/hacs; \
+  rm -f /tmp/hacs.zip
+
+FROM hacs-runtime AS nexusgen-node-runtime
 COPY node-red/nexusgen-ai-trigger /opt/nexusgen-ai-trigger
 RUN npm install --global --omit=dev /opt/nexusgen-ai-trigger && npm cache clean --force
 

@@ -30,27 +30,27 @@ func (fakeWorkflowTools) Call(_ context.Context, _ string, _ json.RawMessage) (j
 	return nil, &Error{Code: ErrorMethodNotFound, Message: "not implemented"}
 }
 
-func TestToolsListFiltersHiddenUpstreamToolsAndAddsWorkflowTools(t *testing.T) {
-	upstream := &fakeUpstream{response: toolsResponse("ha_get_state", "ha_config_set_yaml")}
-	proxy := NewProxy(NewPolicy([]string{"ha_get_state"}), upstream, fakeWorkflowTools{})
+func TestToolsListUsesStableFacadeToolsAndDoesNotExposeUpstreamCatalog(t *testing.T) {
+	upstream := &fakeUpstream{response: toolsResponse("ha_get_state", "ha_config_set_yaml", "ha_every_entity_as_tool")}
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_get_state", "ha_search_entities", "ha_call_service"}), upstream), fakeWorkflowTools{})
 
 	response := proxy.Handle(context.Background(), Request{JSONRPC: JSONRPCVersion, ID: json.RawMessage("1"), Method: MethodToolsList})
 
 	if response.Error != nil {
 		t.Fatalf("unexpected error: %+v", response.Error)
 	}
-	assertToolNames(t, response, "ha_get_state", "nexusgen_nodered_list_workflows", "nexusgen_nodered_run_workflow")
+	assertToolNames(t, response, "nexusgen_ha_search_entities", "nexusgen_ha_get_entity", "nexusgen_ha_call_service", "nexusgen_nodered_list_workflows", "nexusgen_nodered_run_workflow")
 }
 
-func TestApprovedToolPreservesUpstreamRequestAndResponse(t *testing.T) {
+func TestFacadeGetEntityMapsToApprovedUpstreamRequest(t *testing.T) {
 	request := Request{
 		JSONRPC: JSONRPCVersion,
 		ID:      json.RawMessage(`"request-1"`),
 		Method:  MethodToolsCall,
-		Params:  json.RawMessage(`{"name":"ha_get_state","arguments":{"entity_id":"light.kitchen"}}`),
+		Params:  json.RawMessage(`{"name":"nexusgen_ha_get_entity","arguments":{"entityId":"light.kitchen"}}`),
 	}
 	upstream := &fakeUpstream{response: Response{JSONRPC: JSONRPCVersion, ID: request.ID, Result: json.RawMessage(`{"content":[]}`)}}
-	proxy := NewProxy(NewPolicy([]string{"ha_get_state"}), upstream, fakeWorkflowTools{})
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_get_state"}), upstream), fakeWorkflowTools{})
 
 	response := proxy.Handle(context.Background(), request)
 
@@ -60,20 +60,101 @@ func TestApprovedToolPreservesUpstreamRequestAndResponse(t *testing.T) {
 	if string(response.Result) != `{"content":[]}` {
 		t.Fatalf("result = %s", response.Result)
 	}
-	if !reflect.DeepEqual(upstream.request, request) {
-		t.Fatalf("upstream request changed: got %+v want %+v", upstream.request, request)
+	want := Request{JSONRPC: JSONRPCVersion, ID: request.ID, Method: MethodToolsCall, Params: json.RawMessage(`{"name":"ha_get_state","arguments":{"entity_id":"light.kitchen"}}`)}
+	if !jsonEqual(upstream.request.Params, want.Params) || upstream.request.Method != want.Method {
+		t.Fatalf("upstream request changed: got %+v want %+v", upstream.request, want)
 	}
 }
 
-func TestHiddenToolIsRejectedWithoutCallingUpstream(t *testing.T) {
+func TestFacadeSearchEntitiesMapsDeviceClassToApprovedUpstreamRequest(t *testing.T) {
+	request := Request{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"request-search"`),
+		Method:  MethodToolsCall,
+		Params:  json.RawMessage(`{"name":"nexusgen_ha_search_entities","arguments":{"query":"厨房","domain":"light","deviceClass":"light","limit":20}}`),
+	}
+	upstream := &fakeUpstream{response: Response{JSONRPC: JSONRPCVersion, ID: request.ID, Result: json.RawMessage(`{"content":[]}`)}}
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_search_entities"}), upstream), fakeWorkflowTools{})
+
+	response := proxy.Handle(context.Background(), request)
+
+	if response.Error != nil {
+		t.Fatalf("unexpected error: %+v", response.Error)
+	}
+	want := Request{JSONRPC: JSONRPCVersion, ID: request.ID, Method: MethodToolsCall, Params: json.RawMessage(`{"name":"ha_search_entities","arguments":{"query":"厨房","domain":"light","device_class":"light","limit":20}}`)}
+	if !jsonEqual(upstream.request.Params, want.Params) || upstream.request.Method != want.Method {
+		t.Fatalf("upstream request changed: got %+v want %+v", upstream.request, want)
+	}
+}
+
+func TestFacadeSearchEntitiesRejectsInvalidArgumentsWithoutCallingUpstream(t *testing.T) {
 	upstream := &fakeUpstream{}
-	proxy := NewProxy(NewPolicy([]string{"ha_get_state"}), upstream, fakeWorkflowTools{})
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_search_entities"}), upstream), fakeWorkflowTools{})
 
 	response := proxy.Handle(context.Background(), Request{
 		JSONRPC: JSONRPCVersion,
 		ID:      json.RawMessage("1"),
 		Method:  MethodToolsCall,
-		Params:  json.RawMessage(`{"name":"ha_config_set_yaml","arguments":{}}`),
+		Params:  json.RawMessage(`{"name":"nexusgen_ha_search_entities","arguments":"bad"}`),
+	})
+
+	if response.Error == nil || response.Error.Code != ErrorInvalidParams {
+		t.Fatalf("error = %+v", response.Error)
+	}
+	if upstream.request.Method != "" {
+		t.Fatal("invalid search arguments were forwarded upstream")
+	}
+}
+
+func TestFacadeCallServiceMapsServiceDataToApprovedUpstreamRequest(t *testing.T) {
+	request := Request{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"request-2"`),
+		Method:  MethodToolsCall,
+		Params:  json.RawMessage(`{"name":"nexusgen_ha_call_service","arguments":{"domain":"light","service":"turn_on","target":{"entity_id":"light.kitchen"},"serviceData":{"brightness":120}}}`),
+	}
+	upstream := &fakeUpstream{response: Response{JSONRPC: JSONRPCVersion, ID: request.ID, Result: json.RawMessage(`{"content":[]}`)}}
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_call_service"}), upstream), fakeWorkflowTools{})
+
+	response := proxy.Handle(context.Background(), request)
+
+	if response.Error != nil {
+		t.Fatalf("unexpected error: %+v", response.Error)
+	}
+	want := Request{JSONRPC: JSONRPCVersion, ID: request.ID, Method: MethodToolsCall, Params: json.RawMessage(`{"name":"ha_call_service","arguments":{"domain":"light","service":"turn_on","target":{"entity_id":"light.kitchen"},"service_data":{"brightness":120}}}`)}
+	if !jsonEqual(upstream.request.Params, want.Params) || upstream.request.Method != want.Method {
+		t.Fatalf("upstream request changed: got %+v want %+v", upstream.request, want)
+	}
+}
+
+func TestFacadeToolIsRejectedWhenMappedUpstreamToolIsNotAllowed(t *testing.T) {
+	upstream := &fakeUpstream{}
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_get_state"}), upstream), fakeWorkflowTools{})
+
+	response := proxy.Handle(context.Background(), Request{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage("1"),
+		Method:  MethodToolsCall,
+		Params:  json.RawMessage(`{"name":"nexusgen_ha_call_service","arguments":{"domain":"light","service":"turn_on"}}`),
+	})
+
+	if response.Error == nil || response.Error.Code != ErrorMethodNotFound {
+		t.Fatalf("error = %+v", response.Error)
+	}
+	if upstream.request.Method != "" {
+		t.Fatal("unauthorized upstream tool was called")
+	}
+}
+
+func TestRawUpstreamToolIsRejectedWithoutCallingUpstream(t *testing.T) {
+	upstream := &fakeUpstream{}
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_get_state"}), upstream), fakeWorkflowTools{})
+
+	response := proxy.Handle(context.Background(), Request{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage("1"),
+		Method:  MethodToolsCall,
+		Params:  json.RawMessage(`{"name":"ha_get_state","arguments":{}}`),
 	})
 
 	if response.Error == nil || response.Error.Code != ErrorMethodNotFound {
@@ -109,4 +190,16 @@ func assertToolNames(t *testing.T, response Response, want ...string) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("tools = %#v want %#v", got, want)
 	}
+}
+
+func jsonEqual(a, b json.RawMessage) bool {
+	var av any
+	var bv any
+	if err := json.Unmarshal(a, &av); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(b, &bv); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(av, bv)
 }
