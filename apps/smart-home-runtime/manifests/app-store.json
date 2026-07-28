@@ -9,7 +9,7 @@
   "type": "docker",
   "category": "smart_home",
   "icon": "home",
-  "version": "202607.27",
+  "version": "202607.28",
   "size": "Smart home Docker runtime",
   "isOfficial": true,
   "publisher": "NexusGen",
@@ -37,9 +37,9 @@
     "updateScript": "scripts/update-app.sh",
     "stopScript": "scripts/stop-runtime.sh",
     "uninstallScript": "scripts/uninstall-app.sh",
-    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.27.tar.gz",
+    "installerPackageUrl": "https://installer.nexusgen.net/smart-home-runtime/smart-home-runtime_202607.28.tar.gz",
     "installerPackageSha256": "",
-    "installerPackageVersion": "202607.27",
+    "installerPackageVersion": "202607.28",
     "installerPackageArchiveType": 1,
     "appLaunchMode": 3,
     "entrypoints": [
@@ -79,6 +79,11 @@
     ],
     "capabilityIds": [
       "smart-home-mcp"
+    ],
+    "capabilityIntents": [
+      "smart_home.control",
+      "smart_home.status",
+      "smart_home.automation"
     ]
   },
   "agentCapabilities": [
@@ -89,8 +94,66 @@
       "category": "smart_home",
       "domain": "smart_home",
       "capabilityIntent": "smart_home.control",
+      "capabilityIntents": [
+        "smart_home.control",
+        "smart_home.status",
+        "smart_home.automation"
+      ],
       "version": "1.0.0",
       "enabled": true,
+      "tags": [
+        "smart-home",
+        "home-assistant",
+        "node-red",
+        "home-automation",
+        "智能家居",
+        "家庭助手",
+        "设备控制",
+        "自动化流程"
+      ],
+      "catalog": {
+        "tags": [
+          "smart-home",
+          "home-assistant",
+          "node-red",
+          "home-automation",
+          "智能家居",
+          "家庭助手",
+          "设备控制",
+          "自动化流程"
+        ],
+        "examples": [
+          "打开客厅灯",
+          "关闭卧室空调",
+          "查询厨房传感器状态",
+          "执行回家模式",
+          "运行 Node-RED 的晚安流程"
+        ],
+        "negativeExamples": [
+          "搜索相册里的家庭照片",
+          "生成一张智能家居宣传图"
+        ],
+        "entityTypes": [
+          "home_assistant_entity",
+          "home_assistant_service",
+          "home_assistant_area",
+          "node_red_workflow"
+        ],
+        "capabilityIntents": [
+          "smart_home.control",
+          "smart_home.status",
+          "smart_home.automation"
+        ],
+        "intents": [
+          17,
+          18,
+          19
+        ],
+        "operationKind": 8,
+        "costClass": 1,
+        "latencyClass": 2,
+        "sideEffectLevel": 5
+      },
       "tool": {
         "toolName": "smartHomeMcp",
         "componentId": "io.nexusgen.smart-home",

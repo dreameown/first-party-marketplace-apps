@@ -3,9 +3,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEFAULTS="$ROOT/config/install.defaults.json"
 STATE="$(python3 -c 'import json; print(json.load(open("'$DEFAULTS'"))["state_root"])')"
+GENERATED_DIR="$ROOT/generated"
+COMPOSE_FILE="$GENERATED_DIR/docker-compose.yml"
 source "$ROOT/scripts/runtime-lock.sh"
 acquire_runtime_lock "$STATE"
-python3 - "$DEFAULTS" "$STATE" "$ROOT/generated/docker-compose.yml" <<'PY'
+mkdir -p "$GENERATED_DIR"
+python3 - "$DEFAULTS" "$STATE" "$COMPOSE_FILE" <<'PY'
 import json, os, secrets, sys
 defaults, state, compose = sys.argv[1:]
 data=json.load(open(defaults))
@@ -24,7 +27,7 @@ if not __import__("os").path.exists(env_path):
     open(env_path,"w").write(f'HOMEASSISTANT_URL="{data.get("home_assistant_mcp_url","http://127.0.0.1:8123")}"\nHOMEASSISTANT_TOKEN=""\n')
 print(json.dumps(layout))
 PY
-python3 "$ROOT/scripts/render_compose.py" "$STATE/layout.json" "$ROOT/generated/docker-compose.yml"
+python3 "$ROOT/scripts/render_compose.py" "$STATE/layout.json" "$COMPOSE_FILE"
 python3 "$ROOT/scripts/write_edge_proxy.py" "$DEFAULTS"
 PROJECT="$(python3 -c 'import json; print(json.load(open("'$DEFAULTS'"))["compose_project_name"])')"
-docker compose -p "$PROJECT" -f "$ROOT/generated/docker-compose.yml" up -d --remove-orphans
+docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --remove-orphans

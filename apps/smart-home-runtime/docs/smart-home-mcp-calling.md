@@ -17,6 +17,52 @@ Smart Home Runtime 对 AI Agent 暴露一个 MCP endpoint，而不是把 Home As
 }
 ```
 
+## Provider discovery
+
+AI 调用方不需要静态知道 Smart Home 的 providerId，也不需要枚举 Home Assistant
+设备或 Node-RED 流程。推荐先通过应用商店 MCP 的 provider registry 精确发现能力：
+
+```json
+{
+  "name": "listCapabilityProviders",
+  "arguments": {
+    "domain": "smart_home"
+  }
+}
+```
+
+也可以按具体意图过滤：
+
+```json
+{
+  "name": "listCapabilityProviders",
+  "arguments": {
+    "capabilityIntent": "smart_home.control"
+  }
+}
+```
+
+Smart Home provider 会声明这些能力意图：
+
+```json
+{
+  "domains": ["smart_home"],
+  "capabilityIntents": [
+    "smart_home.control",
+    "smart_home.status",
+    "smart_home.automation"
+  ]
+}
+```
+
+拿到 providerId 后：
+
+1. `listCapabilityProviderTools` 列出该 provider 的固定工具集。
+2. `callCapabilityProviderTool` 调用指定工具。
+
+这层契约只负责“发现 provider、列工具、调工具”。是否选择 Smart Home、是否需要二次确认、
+以及自然语言如何规划为工具调用，属于 AI 调用方策略，不在应用商店 MCP 内硬编码。
+
 MCP 请求使用 JSON-RPC 2.0。当前支持：
 
 - `tools/list`

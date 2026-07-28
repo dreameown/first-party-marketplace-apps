@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -15,6 +16,12 @@ type fakeUpstream struct {
 func (f *fakeUpstream) Call(_ context.Context, request Request) (Response, error) {
 	f.request = request
 	return f.response, nil
+}
+
+type unavailableUpstream struct{}
+
+func (unavailableUpstream) Call(context.Context, Request) (Response, error) {
+	return Response{}, errors.New("unavailable")
 }
 
 type fakeWorkflowTools struct{}
@@ -33,6 +40,17 @@ func (fakeWorkflowTools) Call(_ context.Context, _ string, _ json.RawMessage) (j
 func TestToolsListUsesStableFacadeToolsAndDoesNotExposeUpstreamCatalog(t *testing.T) {
 	upstream := &fakeUpstream{response: toolsResponse("ha_get_state", "ha_config_set_yaml", "ha_every_entity_as_tool")}
 	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_get_state", "ha_search_entities", "ha_call_service"}), upstream), fakeWorkflowTools{})
+
+	response := proxy.Handle(context.Background(), Request{JSONRPC: JSONRPCVersion, ID: json.RawMessage("1"), Method: MethodToolsList})
+
+	if response.Error != nil {
+		t.Fatalf("unexpected error: %+v", response.Error)
+	}
+	assertToolNames(t, response, "nexusgen_ha_search_entities", "nexusgen_ha_get_entity", "nexusgen_ha_call_service", "nexusgen_nodered_list_workflows", "nexusgen_nodered_run_workflow")
+}
+
+func TestToolsListDoesNotRequireHomeAssistantMCPToBeAvailable(t *testing.T) {
+	proxy := NewProxy(NewHomeAssistantTools(NewPolicy([]string{"ha_get_state", "ha_search_entities", "ha_call_service"}), unavailableUpstream{}), fakeWorkflowTools{})
 
 	response := proxy.Handle(context.Background(), Request{JSONRPC: JSONRPCVersion, ID: json.RawMessage("1"), Method: MethodToolsList})
 
