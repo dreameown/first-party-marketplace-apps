@@ -58,9 +58,17 @@ python3 "${ROOT}/scripts/render_compose.py" "${LAYOUT}"
 python3 "${ROOT}/scripts/write_edge_proxy.py" "${DEFAULTS}"
 
 source "${ROOT}/scripts/nas-docker-registry-auth.sh"
+JACKETT_IMAGE="$(
+  python3 - "${LAYOUT}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    print(json.load(handle)["jackett_image"])
+PY
+)"
 nas_docker_registry_login \
-  "${NAS_JACKETT_REGISTRY_HOST:-docker.nexusgen.one}" \
-  "${NAS_JACKETT_REGISTRY_HOST:-docker.nexusgen.one}/lscr/linuxserver/jackett:latest" \
+  "${NAS_JACKETT_REGISTRY_HOST:-di.nexusgen.net}" \
+  "${JACKETT_IMAGE}" \
   "NAS_JACKETT"
 python3 "${ROOT}/scripts/prepare-runtime-images.py" "${ROOT}" "${LAYOUT}"
 

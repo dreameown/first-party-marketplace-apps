@@ -13,7 +13,7 @@ Build and push the Smart Home runtime image as an explicit multi-platform
 manifest list, then verify the pushed tag exposes every requested platform.
 
 Arguments:
-  registry                  Docker registry host, for example docker.nexusgen.one
+  registry                  Docker registry host, for example di.nexusgen.net
 
 Options:
   --platforms <platforms>   Comma-separated Docker platforms.

@@ -8,7 +8,7 @@ sensenova_warn() { echo "[sensenova-u1][warn] $*" >&2; }
 sensenova_die() { echo "[sensenova-u1][error] $*" >&2; exit 1; }
 
 sensenova_docker_login_registry() {
-  local registry="${NAS_SENSENOVA_U1_REGISTRY_HOST:-docker.nexusgen.one}"
+  local registry="${NAS_SENSENOVA_U1_REGISTRY_HOST:-di.nexusgen.net}"
   if sensenova_declared_images_available_locally; then
     return 0
   fi
@@ -17,7 +17,7 @@ sensenova_docker_login_registry() {
   source "${SENSENOVA_U1_APP_ROOT}/scripts/nas-docker-registry-auth.sh"
   nas_docker_registry_login \
     "${registry}" \
-    "${registry}/sensenova/${first_declared_image}" \
+    "${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-di.nexusgen.net/nexusgen-proxy/sensenova}/${first_declared_image}" \
     "NAS_SENSENOVA_U1"
 }
 
@@ -275,10 +275,10 @@ sensenova_apply_source_defaults() {
   sensenova_validate_locked_model_contract
 
   if [[ "${profile}" == "cn" ]]; then
-    export NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-docker.nexusgen.one/sensenova}"
-    export NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-docker.nexusgen.one/dockerhub}"
-    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-docker.nexusgen.one/dockerhub/rocm/dev-ubuntu-24.04:7.2.1}"
-    export NAS_SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-docker.nexusgen.one/dockerhub/library/golang:1.24-bookworm}"
+    export NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX="${NAS_SENSENOVA_U1_IMAGE_REGISTRY_PREFIX:-di.nexusgen.net/nexusgen-proxy/sensenova}"
+    export NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX="${NAS_SENSENOVA_U1_DOCKER_IMAGE_PREFIX:-di.nexusgen.net/nexusgen-proxy/dockerhub}"
+    export NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE="${NAS_SENSENOVA_U1_ROCM_RUNTIME_IMAGE:-di.nexusgen.net/nexusgen-proxy/dockerhub/rocm/dev-ubuntu-24.04:7.2.1}"
+    export NAS_SENSENOVA_U1_GO_BUILD_IMAGE="${NAS_SENSENOVA_U1_GO_BUILD_IMAGE:-di.nexusgen.net/nexusgen-proxy/dockerhub/library/golang:1.24-bookworm}"
     export NAS_SENSENOVA_U1_PIP_INDEX_URL="${NAS_SENSENOVA_U1_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
     export NAS_SENSENOVA_U1_TORCH_WHEEL_URL="${NAS_SENSENOVA_U1_TORCH_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1.lw.gitff65f5bc-cp312-cp312-linux_x86_64.whl}"
     export NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL="${NAS_SENSENOVA_U1_TORCHVISION_WHEEL_URL:-https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.1/torchvision-0.24.0%2Brocm7.2.1.gitb919bd0c-cp312-cp312-linux_x86_64.whl}"

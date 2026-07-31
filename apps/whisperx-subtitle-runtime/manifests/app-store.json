@@ -14,7 +14,7 @@
   "size": "WhisperX + faster-whisper runtime",
   "isOfficial": true,
   "publisher": "NAS AI System",
-  "dockerImage": "docker.nexusgen.one/library/nas-whisperx-subtitle-runtime:202606.1",
+  "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-whisperx-subtitle-runtime:202606.1",
   "lifecyclePolicy": 1,
   "installMode": 1,
   "sortOrder": 45,
@@ -31,7 +31,7 @@
       "id": "ai.whisperx-subtitle",
       "name": "WhisperX Subtitle Runtime",
       "displayName": "WhisperX Subtitle",
-      "dockerImage": "docker.nexusgen.one/library/nas-whisperx-subtitle-runtime:202606.1",
+      "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-whisperx-subtitle-runtime:202606.1",
       "webPort": 8080,
       "hostAccessMode": 0,
       "internetAccess": 1,
@@ -55,7 +55,7 @@
       "id": "runtime-image",
       "type": "docker_image_registry",
       "componentId": "ai.whisperx-subtitle",
-      "dockerImage": "docker.nexusgen.one/library/nas-whisperx-subtitle-runtime:202606.1",
+      "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-whisperx-subtitle-runtime:202606.1",
       "required": true
     }
   ],

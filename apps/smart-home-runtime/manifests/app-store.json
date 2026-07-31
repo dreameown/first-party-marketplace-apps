@@ -13,7 +13,7 @@
   "size": "Smart home Docker runtime",
   "isOfficial": true,
   "publisher": "NexusGen",
-  "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.28@sha256:de6f0036fb86532bbad822835f6c939e9a1d750aa89692c9bc3adffb6da30fb4",
+  "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-smart-home-runtime:202607.29@sha256:c64d2f96133832e917cbdfc8ded62e8bb10ddcd8cb3f83c643a39f1ccc0e39cd",
   "lifecyclePolicy": 1,
   "installMode": 2,
   "sortOrder": 40,
@@ -66,7 +66,7 @@
       "id": "runtime-image",
       "type": "docker_image_registry",
       "componentId": "io.nexusgen.smart-home",
-      "dockerImage": "docker.nexusgen.one/library/nas-smart-home-runtime:202607.28@sha256:de6f0036fb86532bbad822835f6c939e9a1d750aa89692c9bc3adffb6da30fb4",
+      "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-smart-home-runtime:202607.29@sha256:c64d2f96133832e917cbdfc8ded62e8bb10ddcd8cb3f83c643a39f1ccc0e39cd",
       "required": true
     }
   ],

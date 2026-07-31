@@ -14,7 +14,7 @@
   "size": "Jackett + adapter",
   "isOfficial": true,
   "publisher": "NAS Download System",
-  "dockerImage": "docker.nexusgen.one/library/nas-jackett-adapter:202606.20",
+  "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-jackett-adapter:202606.20",
   "lifecyclePolicy": 1,
   "installMode": 2,
   "sortOrder": 30,
@@ -45,9 +45,9 @@
     "idleStopSeconds": 900,
     "sourceProfiles": {
       "cn": {
-        "dockerImagePrefix": "docker.nexusgen.one/lscr",
+        "dockerImagePrefix": "di.nexusgen.net/nexusgen-proxy/lscr",
         "dockerInsecureRegistries": [],
-        "jackettImage": "docker.nexusgen.one/lscr/linuxserver/jackett:latest"
+        "jackettImage": "di.nexusgen.net/nexusgen-proxy/lscr/linuxserver/jackett:latest"
       },
       "global": {
         "dockerImagePrefix": "",
@@ -73,14 +73,14 @@
       "id": "adapter-image",
       "type": "docker_image_registry",
       "componentId": "net.jackett",
-      "dockerImage": "docker.nexusgen.one/library/nas-jackett-adapter:202606.20",
+      "dockerImage": "di.nexusgen.net/nexusgen-proxy/library/nas-jackett-adapter:202606.20",
       "required": true
     },
     {
       "id": "jackett-image",
       "type": "docker_image_registry",
       "componentId": "net.jackett",
-      "dockerImage": "docker.nexusgen.one/lscr/linuxserver/jackett:latest",
+      "dockerImage": "di.nexusgen.net/nexusgen-proxy/lscr/linuxserver/jackett:latest",
       "required": true
     }
   ],

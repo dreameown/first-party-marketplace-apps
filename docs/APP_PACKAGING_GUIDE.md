@@ -391,7 +391,7 @@ Center Super Admin 的应用编辑页提供 `artifacts JSON 数组` 字段。运
 {
   "registries": [
     {
-      "host": "docker.nexusgen.one",
+      "host": "di.nexusgen.net",
       "username": "robot$nas_pull",
       "password": "<pull-password>"
     }

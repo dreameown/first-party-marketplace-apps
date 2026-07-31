@@ -34,11 +34,11 @@
     "sourceProfiles": {
       "cn": {
         "hfEndpoint": "https://hf-mirror.com",
-        "dockerImageRegistryPrefix": "docker.nexusgen.one/sensenova",
-        "dockerImagePrefix": "docker.nexusgen.one/dockerhub",
+        "dockerImageRegistryPrefix": "di.nexusgen.net/nexusgen-proxy/sensenova",
+        "dockerImagePrefix": "di.nexusgen.net/nexusgen-proxy/dockerhub",
         "dockerInsecureRegistries": [],
-        "rocmRuntimeImage": "docker.nexusgen.one/dockerhub/rocm/dev-ubuntu-24.04:7.2.1",
-        "goBuildImage": "docker.nexusgen.one/dockerhub/library/golang:1.24-bookworm",
+        "rocmRuntimeImage": "di.nexusgen.net/nexusgen-proxy/dockerhub/rocm/dev-ubuntu-24.04:7.2.1",
+        "goBuildImage": "di.nexusgen.net/nexusgen-proxy/dockerhub/library/golang:1.24-bookworm",
         "pipIndexUrl": "https://pypi.tuna.tsinghua.edu.cn/simple",
         "torchRocmIndexUrl": "https://download.pytorch.org/whl/rocm7.2.1"
       },
